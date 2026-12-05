@@ -242,9 +242,9 @@ async function reportLyricCacheIssue(songFingerprint, userId) {
     }
   };
 
-  deleteRamCache(songFingerprint);
-
-  if (!LyricCache) return { success: false, reason: 'NO_DB' };
+  if (!LyricCache) {
+    return { success: false, reason: 'NO_DB' };
+  }
   try {
     const mongoose = require('mongoose');
     if (!mongoose.connection || mongoose.connection.readyState !== 1) {
@@ -389,14 +389,13 @@ async function _executeFetchLyrics(rawTitle, artist, durationMs, targetUrl, norm
   const fallbackKey = generateTrackKey(rawTitle, artist, null);
   const userSavedOffsetMs = await getSavedLyricOffset(trackKey, fallbackKey, guildId);
 
-  const appleMeta = await resolveAppleMusicMetadata(rawTitle, artist).catch(() => null);
-  const trackRegion = resolveTrackLanguageRegion({ rawTitle, artist }, appleMeta);
-  const activeLayers = getDynamicLyricsLayers(lyricsLayers, trackRegion);
-
   let targetDurationSec = durationMs ? durationMs / 1000 : 0;
   const rawVideoId = isYouTube ? extractVideoId(normalizedUrl) : null;
   let songFingerprint = generateMultiFactorFingerprint(rawTitle, artist, targetDurationSec, rawVideoId);
+  const quickRegion = resolveTrackLanguageRegion({ rawTitle, artist }, null);
+  const quickLayers = getDynamicLyricsLayers(lyricsLayers, quickRegion);
 
+  // GIAI ĐOẠN 0A: Tra cứu RAM Cache tức thì (0ms, không gọi iTunes/yt-dlp)
   const cached = getCachedLyrics(cacheKey);
   if (cached) {
     if (cached.notFound) return cached;
@@ -404,9 +403,9 @@ async function _executeFetchLyrics(rawTitle, artist, durationMs, targetUrl, norm
       lyricsMemoryCache.delete(cacheKey);
     } else if (cached.isAutoAsr || (cached.source === 'youtube_cc' && !cached.isOfficialCc)) {
       lyricsMemoryCache.delete(cacheKey);
-    } else if ((trackRegion === 'KR' || trackRegion === 'JP' || trackRegion === 'CN') && cached.source === 'zingmp3') {
+    } else if ((quickRegion === 'KR' || quickRegion === 'JP' || quickRegion === 'CN') && cached.source === 'zingmp3') {
       lyricsMemoryCache.delete(cacheKey);
-    } else if (activeLayers.includes(cached.source) || !cached.source) {
+    } else if (quickLayers.includes(cached.source) || !cached.source) {
       return {
         ...cached,
         trackKey,
@@ -418,8 +417,20 @@ async function _executeFetchLyrics(rawTitle, artist, durationMs, targetUrl, norm
     }
   }
 
+  // Chỉ chặn các bản nhạc nền không lời rõ ràng (không chặn nhạc trẻ "Lofi Ver." có hát)
   const lowerTitle = rawTitle.toLowerCase();
-  if (lowerTitle.includes('lofi') || lowerTitle.includes('lo-fi') || lowerTitle.includes('chillhop') || lowerTitle.includes('beats to') || lowerTitle.includes('không lời') || lowerTitle.includes('instrumental') || lowerTitle.includes('jazz hip-hop') || lowerTitle.includes('coffee shop')) {
+  if (
+    lowerTitle.includes('chillhop') ||
+    lowerTitle.includes('beats to') ||
+    lowerTitle.includes('study beats') ||
+    lowerTitle.includes('lofi hip hop radio') ||
+    lowerTitle.includes('lofi radio') ||
+    lowerTitle.includes('24/7 lofi') ||
+    lowerTitle.includes('không lời') ||
+    lowerTitle.includes('instrumental') ||
+    lowerTitle.includes('jazz hip-hop') ||
+    lowerTitle.includes('coffee shop')
+  ) {
     const lofiResult = {
       title: rawTitle,
       artist: artist || 'Lofi Chill',
@@ -436,16 +447,6 @@ async function _executeFetchLyrics(rawTitle, artist, durationMs, targetUrl, norm
     return lofiResult;
   }
 
-  if (isYouTube && normalizedUrl) {
-    try {
-      const ytInfo = await fetchYtdlpInfo(normalizedUrl);
-      if (ytInfo && ytInfo.duration > 0) {
-        targetDurationSec = ytInfo.duration;
-        songFingerprint = generateMultiFactorFingerprint(rawTitle, artist, targetDurationSec, rawVideoId);
-      }
-    } catch (e) {}
-  }
-
   const variantTag = detectVariantTag(rawTitle);
   const isVariant = variantTag !== 'original';
   const lookupKeys = [
@@ -454,7 +455,7 @@ async function _executeFetchLyrics(rawTitle, artist, durationMs, targetUrl, norm
     !isVariant ? fallbackKey : null
   ].filter(Boolean);
 
-  // GIAI ĐOẠN 0: Tra cứu MongoDB Persistent Cache (0ms - 5ms)
+  // GIAI ĐOẠN 0B: Tra cứu MongoDB Persistent Cache (5ms, trước khi gọi iTunes/yt-dlp)
   const persistentDoc = await getPersistentLyricCache(songFingerprint, lookupKeys);
   if (persistentDoc) {
     if (persistentDoc.type === 'synced' && persistentDoc.qualityScore >= 80 && !isGarbageLyrics(persistentDoc.lyrics)) {
@@ -494,7 +495,7 @@ async function _executeFetchLyrics(rawTitle, artist, durationMs, targetUrl, norm
       };
       setCachedLyrics(cacheKey, plainRes);
 
-      // Cooldown 24h Smart Upgrade
+      // Cooldown 24h Smart Upgrade (tôn trọng trackRegion để không dùng Zing cho K-Pop/J-Pop/C-Pop)
       const UPGRADE_COOLDOWN_MS = 24 * 60 * 60 * 1000;
       const lastAttempt = persistentDoc.lastUpgradeAttemptAt ? new Date(persistentDoc.lastUpgradeAttemptAt).getTime() : 0;
       const shouldAttempt = !persistentDoc.lastUpgradeAttemptAt || (Date.now() - lastAttempt > UPGRADE_COOLDOWN_MS);
@@ -503,9 +504,12 @@ async function _executeFetchLyrics(rawTitle, artist, durationMs, targetUrl, norm
         LyricCache.updateOne({ _id: persistentDoc._id }, { $set: { lastUpgradeAttemptAt: new Date() } }).catch(() => {});
         setImmediate(async () => {
           try {
+            const bgAppleMeta = await resolveAppleMusicMetadata(rawTitle, artist).catch(() => null);
+            const bgRegion = resolveTrackLanguageRegion({ rawTitle, artist }, bgAppleMeta);
+            const upgradeLayers = getDynamicLyricsLayers(['lrclib', 'youtube_cc', 'zingmp3'], bgRegion);
             const upgraded = await executeParallelWaterfallSearch({
               rawTitle, artist, targetDurationSec, targetUrl, normalizedUrl, cacheKey, trackKey, userSavedOffsetMs,
-              activeLayers: ['lrclib', 'youtube_cc', 'zingmp3'], appleMeta, isYouTube, requireSyncedOnly: true
+              activeLayers: upgradeLayers, appleMeta: bgAppleMeta, isYouTube, requireSyncedOnly: true
             });
             if (upgraded && Array.isArray(upgraded.syncedLyrics) && upgraded.syncedLyrics.length >= 3) {
               await savePersistentLyricCache(upgraded, songFingerprint, lookupKeys);
@@ -522,6 +526,21 @@ async function _executeFetchLyrics(rawTitle, artist, durationMs, targetUrl, norm
       }
       return plainRes;
     }
+  }
+
+  // CHỈ KHI CACHE MISS MỚI GỌI ITUNES & YT-DLP METADATA
+  const appleMeta = await resolveAppleMusicMetadata(rawTitle, artist).catch(() => null);
+  const trackRegion = resolveTrackLanguageRegion({ rawTitle, artist }, appleMeta);
+  const activeLayers = getDynamicLyricsLayers(lyricsLayers, trackRegion);
+
+  if (isYouTube && normalizedUrl && targetDurationSec <= 0) {
+    try {
+      const ytInfo = await fetchYtdlpInfo(normalizedUrl);
+      if (ytInfo && ytInfo.duration > 0) {
+        targetDurationSec = ytInfo.duration;
+        songFingerprint = generateMultiFactorFingerprint(rawTitle, artist, targetDurationSec, rawVideoId);
+      }
+    } catch (e) {}
   }
 
   // GIAI ĐOẠN 1: PARALLEL WATERFALL QUALITY LADDER (Ngắt mạch sớm < 400ms & Grace Window 800ms)
@@ -708,6 +727,10 @@ async function executeParallelWaterfallSearch({
         if (isResolved) return;
         try {
           const fbRes = await fetchLyricsFallback(rawTitle, artist, targetDurationSec * 1000);
+          const fbText = fbRes?.lyrics || (Array.isArray(fbRes?.syncedLyrics) ? fbRes.syncedLyrics.map(l => l.text).join('\n') : '');
+          if (fbRes && fbText && !isLyricLanguageConsistent(fbText, rawTitle, artist, appleMeta)) {
+            return;
+          }
           if (fbRes?.syncedLyrics) {
             fbRes.trackKey = trackKey;
             fbRes.userSavedOffsetMs = userSavedOffsetMs || 0;

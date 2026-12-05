@@ -44,6 +44,8 @@ const {
   MAX_STREAM_CACHE_SIZE,
   getCachedStreamUrl,
   setCachedStreamUrl,
+  markDeadGgcNode,
+  getMirrorCandidates,
   applyGgcMirrorFallback,
   resolveDirectStreamUrl,
   isYouTubeCircuitOpen,
@@ -166,7 +168,9 @@ async function searchTrack(query, targetDurationSec = 0) {
   try {
     if (!query || typeof query !== 'string') return null;
 
-    let cleanQuery = query.trim().slice(0, 150).trim();
+    const trimmedRaw = query.trim();
+    const isUrlInput = /^https?:\/\//i.test(trimmedRaw) || trimmedRaw.startsWith('spotify:') || /^(www\.)?(youtube\.com|youtu\.be|open\.spotify\.com|spotify\.link|soundcloud\.com)\//i.test(trimmedRaw);
+    let cleanQuery = isUrlInput ? trimmedRaw.slice(0, 1024).trim() : trimmedRaw.slice(0, 150).trim();
     if (cleanQuery.startsWith('-')) return null;
 
     if ((cleanQuery.includes('spotify.com/') || cleanQuery.includes('spotify.link') || cleanQuery.startsWith('spotify:')) && !/^https?:\/\//i.test(cleanQuery)) {
@@ -552,7 +556,8 @@ async function searchTrack(query, targetDurationSec = 0) {
             rawDurationSec: durationSec,
             thumbnail: defaultThumb,
             artist: safeArtist,
-            isLive: Boolean(innerDetails?.isLiveContent)
+            isLive: Boolean(innerDetails?.isLiveContent),
+            isDirectUrl: true
           }];
         } catch (fastYtErr) {
           console.warn('[Fast YouTube single video fallback]:', fastYtErr.message);
@@ -562,7 +567,8 @@ async function searchTrack(query, targetDurationSec = 0) {
             duration: '3:30',
             thumbnail: defaultThumb,
             artist: 'YouTube',
-            isLive: false
+            isLive: false,
+            isDirectUrl: true
           }];
         }
       }
@@ -763,14 +769,38 @@ async function _doCreateResource(trackItem, crossfadeSeconds = 0, seekSeconds = 
     return await createSoundCloudFailoverStream(trackItem, cleanTitle, trackTitle, crossfadeSeconds, effectiveSeek, playDurationSec, options);
   }
 
+  const isDirectUserUrl = Boolean(typeof trackItem === 'object' && trackItem?.isDirectUrl);
+  const isYouTubeTarget = typeof targetUrl === 'string' && /(?:youtube\.com|youtu\.be)/i.test(targetUrl);
+
+  // Helper phát trực tiếp qua Direct Stream URL với Dynamic GGC Mirror Rotation (0ms giữa các mirror)
+  const tryPlayDirectWithMirrors = async (urlToPlay) => {
+    const mirrors = getMirrorCandidates(urlToPlay);
+    let lastMirrorErr = null;
+    for (const mirrorUrl of mirrors) {
+      try {
+        const res = await createDirectFfmpegStream(mirrorUrl, effectiveSeek, playDurationSec, options);
+        setCachedStreamUrl(targetUrl, mirrorUrl);
+        return res;
+      } catch (mErr) {
+        if (mErr.name === 'AbortError' || options?.signal?.aborted) throw mErr;
+        lastMirrorErr = mErr;
+        markDeadGgcNode(mirrorUrl);
+      }
+    }
+    if (lastMirrorErr) throw lastMirrorErr;
+    return null;
+  };
+
   // TẦNG 0.5: Nếu URL googlevideo.com đã được phân giải sẵn trong RAM Cache, phát tức thì qua FFmpeg (~0.3s)
   const cachedDirectUrl = getCachedStreamUrl(targetUrl);
   if (cachedDirectUrl) {
     try {
-      const fastRes = await createDirectFfmpegStream(cachedDirectUrl, effectiveSeek, playDurationSec, options);
-      cacheOptions?.onAbort?.();
-      recordYouTubeSuccess();
-      return fastRes;
+      const fastRes = await tryPlayDirectWithMirrors(cachedDirectUrl);
+      if (fastRes) {
+        cacheOptions?.onAbort?.();
+        recordYouTubeSuccess();
+        return fastRes;
+      }
     } catch (fastErr) {
       if (fastErr.name === 'AbortError' || options?.signal?.aborted) {
         cacheOptions?.onAbort?.();
@@ -780,7 +810,28 @@ async function _doCreateResource(trackItem, crossfadeSeconds = 0, seekSeconds = 
     }
   }
 
-  // TẦNG 1: Thử phát từ YouTube URL chính
+  // TẦNG 1 (CHÍNH - DIRECT URL FIRST): Phân giải nhanh bằng android_vr/android không cookie + Dynamic GGC Mirror Rotation
+  if (isYouTubeTarget && !trackItem?.isLive) {
+    try {
+      const resolvedUrl = await resolveDirectStreamUrl(targetUrl, false);
+      if (resolvedUrl) {
+        const directRes = await tryPlayDirectWithMirrors(resolvedUrl);
+        if (directRes) {
+          cacheOptions?.onAbort?.();
+          recordYouTubeSuccess();
+          return directRes;
+        }
+      }
+    } catch (directErr) {
+      if (directErr.name === 'AbortError' || options?.signal?.aborted) {
+        cacheOptions?.onAbort?.();
+        throw directErr;
+      }
+      console.warn(`[YouTube Direct Tầng 1 Failed for "${trackTitle}"]: ${directErr.message.split('\n')[0]}`);
+    }
+  }
+
+  // TẦNG 1.2 (FALLBACK): Pipe yt-dlp + FFmpeg (dành cho livestream, video yêu cầu cookie/tuổi hoặc khi Direct URL thất bại)
   try {
     const res = await createSingleStream(targetUrl, crossfadeSeconds, effectiveSeek, false, false, playDurationSec, cacheOptions, options);
     recordYouTubeSuccess();
@@ -793,20 +844,9 @@ async function _doCreateResource(trackItem, crossfadeSeconds = 0, seekSeconds = 
     const errMsg = ytErr.message.split('\n')[0];
     console.warn(`[YouTube Stream Blocked/Failed for "${trackTitle}"]: ${errMsg}`);
 
-    // TẦNG 1.1: Chuyển sang máy chủ Google CDN Mirror dự phòng (rr<fvip>---<mn[1]>.googlevideo.com) cho chính video gốc
-    try {
-      const directUrl = await resolveDirectStreamUrl(targetUrl, true);
-      if (directUrl) {
-        const mirrorUrl = applyGgcMirrorFallback(directUrl, true);
-        setCachedStreamUrl(targetUrl, mirrorUrl);
-        console.log(`[YouTube GGC Mirror] Phát trực tiếp video gốc "${trackTitle}" qua CDN dự phòng...`);
-        const mirrorRes = await createDirectFfmpegStream(mirrorUrl, effectiveSeek, playDurationSec, options);
-        recordYouTubeSuccess();
-        return mirrorRes;
-      }
-    } catch (mirrorErr) {
-      if (mirrorErr.name === 'AbortError' || options?.signal?.aborted) throw mirrorErr;
-      console.warn(`[YouTube GGC Mirror Failed]: ${mirrorErr.message.split('\n')[0]}`);
+    // Nếu người dùng chủ động dán link YouTube cụ thể -> tuyệt đối không tự đổi sang bài khác (Tầng 1.5 / SoundCloud)
+    if (isDirectUserUrl && isYouTubeTarget) {
+      throw new Error(`Không thể phát đúng video YouTube bạn đã dán ("${trackTitle}"): Video có thể bị chặn, riêng tư hoặc lỗi kết nối CDN.`);
     }
 
     const isCookieBotError = /sign in to confirm|confirm you're not a bot|this content isn't available|login|cookie|bot verification|403|429/i.test(errMsg);
@@ -887,7 +927,24 @@ async function _doCreateResource(trackItem, crossfadeSeconds = 0, seekSeconds = 
           for (const altVideo of candidateVideos.slice(0, 2)) {
             try {
               console.log(`[YouTube Alternate] Thử phát bản thay thế: "${altVideo.title}" (${altVideo.url})`);
-              const resource = await createSingleStream(altVideo.url, crossfadeSeconds, effectiveSeek, false, false, playDurationSec, null, options);
+              let resource = null;
+              const altResolved = await resolveDirectStreamUrl(altVideo.url, false).catch(() => null);
+              if (altResolved) {
+                const altMirrors = getMirrorCandidates(altResolved);
+                for (const mUrl of altMirrors) {
+                  try {
+                    resource = await createDirectFfmpegStream(mUrl, effectiveSeek, playDurationSec, options);
+                    setCachedStreamUrl(altVideo.url, mUrl);
+                    break;
+                  } catch (e) {
+                    if (e.name === 'AbortError' || options?.signal?.aborted) throw e;
+                    markDeadGgcNode(mUrl);
+                  }
+                }
+              }
+              if (!resource) {
+                resource = await createSingleStream(altVideo.url, crossfadeSeconds, effectiveSeek, false, false, playDurationSec, null, options);
+              }
               if (typeof trackItem === 'object' && trackItem !== null) {
                 trackItem.url = altVideo.url;
               }

@@ -141,7 +141,7 @@ class MusicQueue {
 
       const isPrematureClose = error?.code === 'ERR_STREAM_PREMATURE_CLOSE' ||
         Boolean(error?.message && error.message.toLowerCase().includes('premature close'));
-      if (isPrematureClose && (this._switchingTo247 || this.isStopped || this.isDestroyed)) {
+      if (isPrematureClose && (this._switchingTo247 || this._isSeeking || this.isStopped || this.isDestroyed)) {
         return;
       }
 

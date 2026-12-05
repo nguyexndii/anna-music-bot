@@ -385,9 +385,11 @@ function createDirectFfmpegStream(streamUrl, seekSeconds = 0, playDurationSec = 
       '-user_agent', userAgent,
       '-reconnect', '1',
       '-reconnect_streamed', '1',
+      '-reconnect_on_network_error', '1',
+      '-reconnect_on_http_error', '4xx,5xx',
       '-reconnect_delay_max', '5',
-      '-analyzeduration', '0',
-      '-probesize', '64k'
+      '-analyzeduration', '500000',
+      '-probesize', '128k'
     ];
     if (seekSeconds && Number(seekSeconds) > 0) {
       ffmpegArgs.push('-ss', String(Math.floor(Number(seekSeconds))));

@@ -261,6 +261,18 @@ function invalidateUserTokens(userId) {
   }
 }
 
+function signTunnelUrl(tunnelUrl, secret) {
+  if (!tunnelUrl || !secret) return '';
+  try {
+    return crypto
+      .createHmac('sha256', String(secret))
+      .update(String(tunnelUrl).trim().replace(/\/$/, ''))
+      .digest('hex');
+  } catch (e) {
+    return '';
+  }
+}
+
 module.exports = {
   generateWebToken,
   createSessionToken,
@@ -269,5 +281,6 @@ module.exports = {
   recordPinFailure,
   clearPinFailures,
   invalidateUserTokens,
-  enforceMapLimit
+  enforceMapLimit,
+  signTunnelUrl
 };

@@ -171,38 +171,106 @@ function setCachedStreamUrl(targetUrl, streamUrl) {
   streamUrlCache.set(targetUrl, { streamUrl, expiresAt });
 }
 
-// Danh sách cụm Google Global Cache (GGC) nội địa đang bị đứt định tuyến từ VPS
-const DEAD_GGC_NODES = ['sn-42u-i5osl'];
+// Danh sách động các cụm Google Global Cache (GGC) đang bị lỗi/đứt định tuyến từ VPS (TTL 30 phút)
+const deadGgcNodes = new Map([['sn-42u-i5osl', Infinity]]);
+const DEAD_GGC_TTL_MS = 30 * 60 * 1000;
+
+function isGgcNodeDead(hostname) {
+  if (!hostname) return false;
+  const now = Date.now();
+  for (const [node, expireAt] of deadGgcNodes.entries()) {
+    if (expireAt !== Infinity && now > expireAt) {
+      deadGgcNodes.delete(node);
+      continue;
+    }
+    if (hostname.includes(node)) return true;
+  }
+  return false;
+}
+
+function markDeadGgcNode(streamUrl) {
+  if (!streamUrl || typeof streamUrl !== 'string') return;
+  try {
+    const parsed = new URL(streamUrl);
+    const m = parsed.hostname.match(/(sn-[a-z0-9-]+)/i);
+    if (m && m[1]) {
+      deadGgcNodes.set(m[1].toLowerCase(), Date.now() + DEAD_GGC_TTL_MS);
+      console.warn(`[YouTube GGC] Đánh dấu node CDN lỗi trong 30 phút: ${m[1]}`);
+    }
+  } catch (e) {}
+}
+
+/**
+ * Tạo danh sách các URL mirror từ tham số mn= & fvip= (ưu tiên các node sống trước)
+ */
+function getMirrorCandidates(streamUrl) {
+  if (!streamUrl || typeof streamUrl !== 'string') return [];
+  const results = [];
+  const seen = new Set();
+  const pushUnique = (u) => {
+    if (u && !seen.has(u)) {
+      seen.add(u);
+      results.push(u);
+    }
+  };
+
+  try {
+    const parsed = new URL(streamUrl);
+    if (!parsed.hostname.endsWith('.googlevideo.com')) {
+      return [streamUrl];
+    }
+
+    const origDead = isGgcNodeDead(parsed.hostname);
+    if (!origDead) pushUnique(streamUrl);
+
+    const fvip = parsed.searchParams.get('fvip');
+    const mnRaw = parsed.searchParams.get('mn');
+    if (fvip && mnRaw) {
+      const mirrors = mnRaw.split(',').map(s => s.trim()).filter(Boolean);
+      for (const mirrorNode of mirrors) {
+        if (parsed.hostname.includes(mirrorNode)) continue;
+        if (isGgcNodeDead(mirrorNode)) continue;
+        const alt = new URL(streamUrl);
+        alt.hostname = `rr${fvip}---${mirrorNode}.googlevideo.com`;
+        pushUnique(alt.toString());
+      }
+    }
+
+    if (origDead) pushUnique(streamUrl);
+  } catch (e) {
+    return [streamUrl];
+  }
+  return results;
+}
 
 /**
  * Tự động chuyển đổi hostname của googlevideo.com sang máy chủ Mirror dự phòng (rr<fvip>---<mn[1]>.googlevideo.com)
- * khi cụm GGC chính bị đứt mạng hoặc khi forceFallback = true.
  */
 function applyGgcMirrorFallback(streamUrl, forceFallback = false) {
   if (!streamUrl || typeof streamUrl !== 'string') return streamUrl;
   try {
     const parsed = new URL(streamUrl);
     if (!parsed.hostname.endsWith('.googlevideo.com')) return streamUrl;
-    const isKnownDeadNode = DEAD_GGC_NODES.some(node => parsed.hostname.includes(node));
+    const isKnownDeadNode = isGgcNodeDead(parsed.hostname);
     if (!forceFallback && !isKnownDeadNode) return streamUrl;
 
-    const fvip = parsed.searchParams.get('fvip');
-    const mnRaw = parsed.searchParams.get('mn');
-    if (fvip && mnRaw) {
-      const mirrors = mnRaw.split(',').map(s => s.trim()).filter(Boolean);
-      if (mirrors.length >= 2 && !parsed.hostname.includes(mirrors[1])) {
-        const newHost = `rr${fvip}---${mirrors[1]}.googlevideo.com`;
-        console.log(`[YouTube GGC Failover] Chuyển đổi CDN từ ${parsed.hostname} -> ${newHost}`);
-        parsed.hostname = newHost;
-        return parsed.toString();
-      }
+    const candidates = getMirrorCandidates(streamUrl);
+    const chosen = forceFallback
+      ? (candidates.find(u => u !== streamUrl) || candidates[0] || streamUrl)
+      : (candidates[0] || streamUrl);
+
+    if (chosen !== streamUrl) {
+      try {
+        console.log(`[YouTube GGC Failover] Chuyển đổi CDN từ ${parsed.hostname} -> ${new URL(chosen).hostname}`);
+      } catch (_) {}
     }
+    return chosen;
   } catch (e) {}
   return streamUrl;
 }
 
 /**
- * Phân giải Direct Stream URL (googlevideo.com) ngầm qua yt-dlp và lưu vào streamUrlCache
+ * Phân giải Direct Stream URL (googlevideo.com) kèm User-Agent qua yt-dlp và lưu vào streamUrlCache
  */
 async function resolveDirectStreamUrl(targetUrl, forceMirror = false) {
   if (!targetUrl || typeof targetUrl !== 'string') return null;
@@ -235,9 +303,9 @@ async function resolveDirectStreamUrl(targetUrl, forceMirror = false) {
     return lines.find(s => s.startsWith('http')) || null;
   };
 
-  // Ưu tiên 1: Dùng player_client=android không cookie (nhanh ~2s, không cần deno giải JS challenge)
+  // Ưu tiên 1: android_vr,android,ios không cookie (nhanh ~1.5-2s, né SABR, không cần giải JS challenge)
   try {
-    const fastOpts = { ...baseOpts, extractorArgs: 'youtube:player_client=android' };
+    const fastOpts = { ...baseOpts, extractorArgs: 'youtube:player_client=android_vr,android,ios' };
     const directUrl = await ytdlp('', fastOpts);
     let urlStr = parseUrl(directUrl);
     if (urlStr) {
@@ -247,9 +315,9 @@ async function resolveDirectStreamUrl(targetUrl, forceMirror = false) {
     }
   } catch (fastErr) {}
 
-  // Ưu tiên 2: Dùng cookies + YTDLP_EXTRACTOR_ARGS (dành cho video giới hạn tuổi / yêu cầu đăng nhập)
+  // Ưu tiên 2: Fallback dùng cookies với tv,web_embedded,mweb (dành cho video giới hạn tuổi / bot-check)
   try {
-    const opts = { ...baseOpts, extractorArgs: YTDLP_EXTRACTOR_ARGS };
+    const opts = { ...baseOpts, extractorArgs: 'youtube:player_client=tv,web_embedded,mweb' };
     const cFile = getCookiesFile();
     if (cFile) opts.cookies = cFile;
     const directUrl = await ytdlp('', opts);
@@ -363,6 +431,8 @@ module.exports = {
   MAX_STREAM_CACHE_SIZE,
   getCachedStreamUrl,
   setCachedStreamUrl,
+  markDeadGgcNode,
+  getMirrorCandidates,
   applyGgcMirrorFallback,
   resolveDirectStreamUrl,
   isYouTubeCircuitOpen,

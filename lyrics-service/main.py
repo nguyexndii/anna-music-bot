@@ -96,13 +96,16 @@ def _search_lyrics_direct(query: str) -> Optional[str]:
         _provider_pool.submit(_search_single_provider, query, prov, True): prov
         for prov in FAST_PROVIDERS
     }
-    for future in concurrent.futures.as_completed(futures, timeout=3.2):
-        try:
-            res = future.result()
-            if res and "[" in res:
-                return res
-        except Exception:
-            pass
+    try:
+        for future in concurrent.futures.as_completed(futures, timeout=3.2):
+            try:
+                res = future.result()
+                if res and "[" in res:
+                    return res
+            except Exception:
+                pass
+    except concurrent.futures.TimeoutError:
+        pass
 
     # 2. Fallback nhanh sang Plain Lyrics nếu không tìm thấy bản đồng bộ .lrc
     for prov in FAST_PROVIDERS:

@@ -1161,11 +1161,17 @@ class QueuePlaybackEngine {
     } finally {
       if (this.queue._playNextAbortController === playAbortController) {
         this.queue._playNextAbortController = null;
-      }
-      if (this.queue._playbackEpoch === playEpoch) {
         this.queue._isPlayingNext = false;
       }
     }
+  }
+
+  _abortActivePlayNext() {
+    if (this.queue._playNextAbortController) {
+      try { this.queue._playNextAbortController.abort(); } catch (e) {}
+      this.queue._playNextAbortController = null;
+    }
+    this.queue._isPlayingNext = false;
   }
 
   async _handleSongEnd() {
@@ -1685,9 +1691,16 @@ class QueuePlaybackEngine {
         this.queue.connection.subscribe(this.player);
       }
 
-      this.player.play(resource);
-      if (oldResource) {
-        this._cleanupResource(oldResource);
+      this.queue._isSeeking = true;
+      try {
+        this.player.play(resource);
+        if (oldResource) {
+          this._cleanupResource(oldResource);
+        }
+      } finally {
+        setTimeout(() => {
+          this.queue._isSeeking = false;
+        }, 300);
       }
       this.schedulePreload();
       if (!this.queue.hasSyncedLyrics) {
@@ -1807,6 +1820,7 @@ class QueuePlaybackEngine {
     }
     this.queue._lastSkipTime = now;
     this.queue._playbackEpoch = (this.queue._playbackEpoch || 0) + 1;
+    this._abortActivePlayNext();
     if (this.queue._seekAbortController) {
       try { this.queue._seekAbortController.abort(); } catch (e) {}
       this.queue._seekAbortController = null;
@@ -1847,6 +1861,7 @@ class QueuePlaybackEngine {
     if (!prevSong) return false;
 
     this.queue._playbackEpoch++;
+    this._abortActivePlayNext();
     if (this.queue._seekAbortController) {
       try { this.queue._seekAbortController.abort(); } catch (e) {}
       this.queue._seekAbortController = null;
@@ -1910,6 +1925,7 @@ class QueuePlaybackEngine {
 
   async playTrackNow(song, requestUser = null) {
     this.queue._playbackEpoch++;
+    this._abortActivePlayNext();
     if (this.queue._seekAbortController) {
       try { this.queue._seekAbortController.abort(); } catch (e) {}
       this.queue._seekAbortController = null;
@@ -2007,6 +2023,7 @@ class QueuePlaybackEngine {
 
   async stop() {
     this.queue._playbackEpoch = (this.queue._playbackEpoch || 0) + 1;
+    this._abortActivePlayNext();
     if (this.queue._seekAbortController) {
       try { this.queue._seekAbortController.abort(); } catch (e) {}
       this.queue._seekAbortController = null;
@@ -2137,11 +2154,7 @@ class QueuePlaybackEngine {
 
   async switchTo247Lofi() {
     this.queue._playbackEpoch++;
-    if (this.queue._playNextAbortController) {
-      try { this.queue._playNextAbortController.abort(); } catch (e) {}
-      this.queue._playNextAbortController = null;
-    }
-    this.queue._isPlayingNext = false;
+    this._abortActivePlayNext();
     if (this.queue._seekAbortController) {
       try { this.queue._seekAbortController.abort(); } catch (e) {}
       this.queue._seekAbortController = null;
@@ -2237,6 +2250,7 @@ class QueuePlaybackEngine {
 
   async toggleLofiMode() {
     this.queue._playbackEpoch++;
+    this._abortActivePlayNext();
     if (this.queue._seekAbortController) {
       try { this.queue._seekAbortController.abort(); } catch (e) {}
       this.queue._seekAbortController = null;
@@ -2260,15 +2274,20 @@ class QueuePlaybackEngine {
       this.queue._skipRequested = true;
 
       if (this.songs && this.songs.length > 0) {
-        this.currentSong = null;
-        if (this.player) {
-          this.player.stop(true);
+        this.queue._switchingTo247 = true;
+        try {
+          this.currentSong = null;
+          if (this.player) {
+            this.player.stop(true);
+          }
+          if (this.currentResource) {
+            this._cleanupResource(this.currentResource);
+            this.currentResource = null;
+          }
+          await this.playNext();
+        } finally {
+          setTimeout(() => { this.queue._switchingTo247 = false; }, 300);
         }
-        if (this.currentResource) {
-          this._cleanupResource(this.currentResource);
-          this.currentResource = null;
-        }
-        await this.playNext();
         return {
           success: true,
           mode: 'user_music',
