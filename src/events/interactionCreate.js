@@ -1067,6 +1067,39 @@ async function handleInteractionCreate(client, interaction) {
         }
       }
 
+      // Nút chuyển trang danh sách yêu thích (/like)
+      if (customId.startsWith('fav_page_') && !customId.startsWith('fav_page_info_')) {
+        const parts = customId.split('_');
+        const targetUserId = parts[2];
+        const targetPage = parseInt(parts[3], 10) || 0;
+        const isEn = interaction.guildId && settingsManager.get(interaction.guildId)?.language === 'en';
+        if (interaction.user.id !== targetUserId) {
+          return interaction.reply({
+            embeds: [createErrorEmbed(isEn ? 'You can only browse your own favorites list!' : 'Bạn chỉ có thể lật trang danh sách yêu thích của chính mình!')],
+            flags: 64
+          });
+        }
+        const favorites = await favoriteManager.getFavorites(targetUserId);
+        if (!favorites || favorites.length === 0) {
+          return interaction.reply({
+            embeds: [createErrorEmbed(isEn ? 'Your favorites list is currently empty!' : 'Danh sách yêu thích của bạn hiện đang trống!')],
+            flags: 64
+          });
+        }
+        const { buildFavoritesPagePayload } = require('../commands/like');
+        const userName = interaction.user.displayName || interaction.user.globalName || interaction.user.username;
+        const avatarUrl = interaction.user.displayAvatarURL({ dynamic: true, size: 256 });
+        const payload = buildFavoritesPagePayload({
+          favorites,
+          userId: targetUserId,
+          userName,
+          avatarUrl,
+          isEn,
+          page: targetPage
+        });
+        return interaction.update({ components: payload.components });
+      }
+
       // Nút Phát tất cả bài yêu thích từ Embed /favorite play
       if (customId.startsWith('btn_play_user_fav_')) {
         const targetUserId = customId.replace('btn_play_user_fav_', '');

@@ -13,7 +13,128 @@ const { searchTrack } = require('../utils/musicExtractor');
 const { createEmbed, createSuccessEmbed, createErrorEmbed, formatMarkdownTitle, CUSTOM_EMOJIS, EMOJI_TAG } = require('../utils/embed');
 const { createContext } = require('../utils/commandHelper');
 
+const FAVORITES_PAGE_SIZE = 15;
+
+/**
+ * Dựng payload giao diện danh sách bài hát yêu thích có phân trang (100% Frosted Glass Custom Emojis)
+ */
+function buildFavoritesPagePayload({ favorites, userId, userName, avatarUrl, isEn = false, page = 0 }) {
+  const totalPages = Math.max(1, Math.ceil(favorites.length / FAVORITES_PAGE_SIZE));
+  const safePage = Math.max(0, Math.min(page, totalPages - 1));
+  const start = safePage * FAVORITES_PAGE_SIZE;
+  const end = Math.min(start + FAVORITES_PAGE_SIZE, favorites.length);
+  const pageItems = favorites.slice(start, end);
+
+  const descLines = pageItems.map((song, idx) => {
+    const realIdx = start + idx;
+    const cleanTitle = formatMarkdownTitle(song.title, 50);
+    const songUrl = (song.url && song.url !== 'null') ? song.url : 'https://www.youtube.com/results?search_query=' + encodeURIComponent(song.title);
+    return '`' + (realIdx + 1) + '.` [**' + cleanTitle + '**](' + songUrl + ') | `' + (song.duration || '3:30') + '`';
+  });
+
+  const headerSubtitle = totalPages > 1
+    ? (isEn
+        ? `**Page ${safePage + 1}/${totalPages} • Tracks ${start + 1}–${end} / ${favorites.length} liked songs**`
+        : `**Trang ${safePage + 1}/${totalPages} • Bài ${start + 1}–${end} / ${favorites.length} bài yêu thích**`)
+    : (isEn
+        ? `**You have ${favorites.length} favorite songs in your collection:**`
+        : `**Bạn đang có ${favorites.length} bài hát yêu thích trong bộ sưu tập:**`);
+
+  const containerComponents = [
+    {
+      type: 9,
+      components: [
+        {
+          type: 10,
+          content: (isEn ? `### ${EMOJI_TAG.heart} Liked Songs Collection — ${userName}\n` : `### ${EMOJI_TAG.heart} Danh Sách Bài Hát Yêu Thích — ${userName}\n`) + headerSubtitle
+        }
+      ],
+      accessory: {
+        type: 11,
+        media: { url: avatarUrl }
+      }
+    },
+    {
+      type: 10,
+      content: descLines.join('\n')
+    },
+    {
+      type: 14,
+      divider: true,
+      spacing: 1
+    }
+  ];
+
+  // Menu chọn bài cụ thể trên trang hiện tại (tối đa 15 mục <= giới hạn 25 của Discord)
+  const selectOptions = pageItems.map((song, idx) => {
+    const realIdx = start + idx;
+    return {
+      label: ((realIdx + 1) + '. ' + song.title).slice(0, 95),
+      description: ((isEn ? 'Duration: ' : 'Thời lượng: ') + (song.duration || '3:30')).slice(0, 95),
+      value: 'fav_song_' + realIdx,
+      emoji: CUSTOM_EMOJIS.musicNote
+    };
+  });
+
+  if (selectOptions.length > 0) {
+    const selectMenu = new StringSelectMenuBuilder()
+      .setCustomId('menu_play_fav_song_' + userId)
+      .setPlaceholder(isEn ? `Choose a song to play (${start + 1}–${end})...` : `Chọn bài hát để phát (${start + 1}–${end})...`)
+      .addOptions(selectOptions);
+    containerComponents.push(new ActionRowBuilder().addComponents(selectMenu).toJSON());
+  }
+
+  // Hàng nút điều khiển: Phát tất cả + Phân trang (nếu > 1 trang)
+  const actionButtons = [
+    new ButtonBuilder()
+      .setCustomId('btn_play_user_fav_' + userId)
+      .setLabel(isEn ? 'Play All (' + favorites.length + ')' : 'Phát tất cả (' + favorites.length + ' bài)')
+      .setEmoji(CUSTOM_EMOJIS.play)
+      .setStyle(ButtonStyle.Secondary)
+  ];
+
+  if (totalPages > 1) {
+    actionButtons.push(
+      new ButtonBuilder()
+        .setCustomId('fav_page_' + userId + '_' + (safePage - 1))
+        .setEmoji(CUSTOM_EMOJIS.back)
+        .setStyle(ButtonStyle.Secondary)
+        .setDisabled(safePage <= 0),
+      new ButtonBuilder()
+        .setCustomId('fav_page_info_' + userId)
+        .setLabel(`${safePage + 1} / ${totalPages}`)
+        .setStyle(ButtonStyle.Secondary)
+        .setDisabled(true),
+      new ButtonBuilder()
+        .setCustomId('fav_page_' + userId + '_' + (safePage + 1))
+        .setEmoji(CUSTOM_EMOJIS.skip)
+        .setStyle(ButtonStyle.Secondary)
+        .setDisabled(safePage >= totalPages - 1)
+    );
+  }
+
+  containerComponents.push(new ActionRowBuilder().addComponents(...actionButtons).toJSON());
+  containerComponents.push({
+    type: 10,
+    content: isEn
+      ? `-# ${EMOJI_TAG.musicNote} Select a track above or click Play All to stream into Voice.`
+      : `-# ${EMOJI_TAG.musicNote} Chọn bài ở menu hoặc bấm Phát tất cả để phát vào phòng Voice.`
+  });
+
+  return {
+    components: [
+      {
+        type: 17,
+        accent_color: 0xE0245E,
+        components: containerComponents
+      }
+    ],
+    flags: 32768 | 64
+  };
+}
+
 module.exports = {
+  buildFavoritesPagePayload,
   name: 'like',
   aliases: ['fav', 'favorite', 'yeuthich', 'likes'],
   description: 'Manage and play your personal liked songs list',
@@ -235,72 +356,15 @@ module.exports = {
       return ctx.reply({ components: [emptyContainer], flags: 32768 | 64 });
     }
 
-    const listSlice = favorites.slice(0, 15);
-    let descLines = [];
-    listSlice.forEach((song, idx) => {
-      const cleanTitle = formatMarkdownTitle(song.title, 50);
-      const songUrl = (song.url && song.url !== 'null') ? song.url : 'https://www.youtube.com/results?search_query=' + encodeURIComponent(song.title);
-      descLines.push('`' + (idx + 1) + '.` **[' + cleanTitle + '](' + songUrl + ')** | `' + (song.duration || '3:30') + '`');
+    const payload = buildFavoritesPagePayload({
+      favorites,
+      userId,
+      userName,
+      avatarUrl,
+      isEn,
+      page: 0
     });
 
-    if (favorites.length > 15) {
-      descLines.push(isEn ? '\n*...and **' + (favorites.length - 15) + ' more songs** in your collection.*\n' : '\n*...và còn **' + (favorites.length - 15) + ' bài hát** khác trong danh sách.*\n');
-    }
-
-    descLines.push(isEn ? '\n' + EMOJI_TAG.musicNote + ' *Click the button below to play your entire collection in Voice.*' : '\n' + EMOJI_TAG.musicNote + ' *Bấm nút bên dưới để phát toàn bộ danh sách vào phòng Voice.*');
-
-    const containerComponents = [
-      {
-        type: 9,
-        components: [
-          {
-            type: 10,
-            content: isEn ? '### Liked Songs Collection — ' + userName + '\n**You have ' + favorites.length + ' favorite songs in your collection:**' : '### Danh Sách Bài Hát Yêu Thích — ' + userName + '\n**Bạn đang có ' + favorites.length + ' bài hát yêu thích trong bộ sưu tập:**'
-          }
-        ],
-        accessory: {
-          type: 11,
-          media: { url: avatarUrl }
-        }
-      },
-      {
-        type: 10,
-        content: descLines.join('\n')
-      }
-    ];
-
-    // Menu chọn bài cụ thể nếu có
-    const selectOptions = favorites.slice(0, 25).map((song, idx) => ({
-      label: ((idx + 1) + '. ' + song.title).slice(0, 95),
-      description: ((isEn ? 'Duration: ' : 'Thời lượng: ') + (song.duration || '3:30')).slice(0, 95),
-      value: 'fav_song_' + idx,
-      emoji: CUSTOM_EMOJIS.musicNote
-    }));
-
-    if (selectOptions.length > 0) {
-      const selectMenu = new StringSelectMenuBuilder()
-        .setCustomId('menu_play_fav_song_' + userId)
-        .setPlaceholder(isEn ? 'Choose a specific song to play...' : 'Chọn bài hát cụ thể để phát...')
-        .addOptions(selectOptions);
-      containerComponents.push(new ActionRowBuilder().addComponents(selectMenu).toJSON());
-    }
-
-    // Nút Phát tất cả màu xám chuẩn (style: 2)
-    const btnRow = new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId('btn_play_user_fav_' + userId)
-        .setLabel(isEn ? 'Play All (' + favorites.length + ' tracks)' : 'Phát tất cả (' + favorites.length + ' bài)')
-        .setEmoji(CUSTOM_EMOJIS.play)
-        .setStyle(ButtonStyle.Secondary)
-    );
-    containerComponents.push(btnRow.toJSON());
-
-    const likeContainer = {
-      type: 17,
-      accent_color: 0xE0245E,
-      components: containerComponents
-    };
-
-    return ctx.reply({ components: [likeContainer], flags: 32768 | 64 });
+    return ctx.reply(payload);
   }
 };
