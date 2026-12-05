@@ -784,7 +784,9 @@ async function _doCreateResource(trackItem, crossfadeSeconds = 0, seekSeconds = 
       } catch (mErr) {
         if (mErr.name === 'AbortError' || options?.signal?.aborted) throw mErr;
         lastMirrorErr = mErr;
-        markDeadGgcNode(mirrorUrl);
+        if (!/403|Forbidden/i.test(mErr.message || '')) {
+          markDeadGgcNode(mirrorUrl);
+        }
       }
     }
     if (lastMirrorErr) throw lastMirrorErr;
@@ -938,7 +940,9 @@ async function _doCreateResource(trackItem, crossfadeSeconds = 0, seekSeconds = 
                     break;
                   } catch (e) {
                     if (e.name === 'AbortError' || options?.signal?.aborted) throw e;
-                    markDeadGgcNode(mUrl);
+                    if (!/403|Forbidden/i.test(e.message || '')) {
+                      markDeadGgcNode(mUrl);
+                    }
                   }
                 }
               }

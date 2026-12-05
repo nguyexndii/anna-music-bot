@@ -303,9 +303,9 @@ async function resolveDirectStreamUrl(targetUrl, forceMirror = false) {
     return lines.find(s => s.startsWith('http')) || null;
   };
 
-  // Ưu tiên 1: android_vr,android,ios không cookie (nhanh ~1.5-2s, né SABR, không cần giải JS challenge)
+  // Ưu tiên 1: player_client=android không cookie (nhanh ~2-4s, phát trực tiếp FFmpeg không bị 403/PO-Token như android_vr)
   try {
-    const fastOpts = { ...baseOpts, extractorArgs: 'youtube:player_client=android_vr,android,ios' };
+    const fastOpts = { ...baseOpts, extractorArgs: 'youtube:player_client=android' };
     const directUrl = await ytdlp('', fastOpts);
     let urlStr = parseUrl(directUrl);
     if (urlStr) {
