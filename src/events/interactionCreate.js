@@ -22,8 +22,10 @@ const {
   createMusicControls,
   CUSTOM_EMOJIS,
   EMOJI_TAG,
+  createSettingsContainer,
   createSettingsEmbed,
   createSettingsSelectMenu,
+  createAutoplayLayersContainer,
   createAutoplayLayersEmbed,
   createAutoplayLayersComponents,
   createQueueEmbed,
@@ -96,8 +98,8 @@ async function handleInteractionCreate(client, interaction) {
   if (!isAllowedGuild(interaction.guild.id, interaction.user.id)) {
     if (interaction.isRepliable()) {
       return interaction.reply({
-        content: (settingsManager.get(interaction.guild?.id)?.language === 'en' ? '❌ This server is not whitelisted to use Anna Music Bot. Please contact an Administrator for support!' : '❌ Máy chủ này chưa được cấp phép sử dụng Anna Music Bot. Vui lòng liên hệ Quản trị viên để được hỗ trợ!'),
-        ephemeral: true
+        content: (settingsManager.get(interaction.guild?.id)?.language === 'en' ? 'This server is not whitelisted to use Anna Music Bot.' : 'Máy chủ này chưa được cấp phép sử dụng Anna Music Bot.'),
+        flags: 64
       }).catch(() => {});
     }
     return;
@@ -546,6 +548,11 @@ async function handleInteractionCreate(client, interaction) {
         let updatedSettings = {};
 
         if (selectedValue === 'set_autoplay_layers') {
+          const isV2 = interaction.message?.components?.[0]?.type === 17 || interaction.message?.flags?.has?.(32768);
+          if (isV2) {
+            const layersContainer = createAutoplayLayersContainer(interaction.guild, currentSettings);
+            return interaction.update({ components: [layersContainer] });
+          }
           const layersEmbed = createAutoplayLayersEmbed(interaction.guild, currentSettings);
           const layersComponents = createAutoplayLayersComponents(currentSettings);
           return interaction.update({ embeds: [layersEmbed], components: layersComponents });
@@ -629,6 +636,17 @@ async function handleInteractionCreate(client, interaction) {
         } else if (selectedValue === 'set_announce') {
           const newVal = !currentSettings.announceSongs;
           updatedSettings = settingsManager.update(guildId, { announceSongs: newVal });
+        } else if (selectedValue === 'set_vote_skip') {
+          const newVal = !currentSettings.voteSkipEnabled;
+          updatedSettings = settingsManager.update(guildId, { voteSkipEnabled: newVal });
+        } else if (selectedValue === 'set_lyrics_layers') {
+          const curLayers = Array.isArray(currentSettings.lyricsLayers) && currentSettings.lyricsLayers.length > 0
+            ? currentSettings.lyricsLayers
+            : ['youtube_cc', 'zingmp3', 'lrclib', 'syncedlyrics'];
+          const nextLayers = curLayers[0] === 'youtube_cc'
+            ? ['lrclib', 'youtube_cc', 'zingmp3', 'syncedlyrics']
+            : ['youtube_cc', 'zingmp3', 'lrclib', 'syncedlyrics'];
+          updatedSettings = settingsManager.update(guildId, { lyricsLayers: nextLayers });
         } else if (selectedValue === 'set_voice_status') {
           const newVal = !(currentSettings.updateVoiceStatus !== false);
           updatedSettings = settingsManager.update(guildId, { updateVoiceStatus: newVal });
@@ -644,9 +662,13 @@ async function handleInteractionCreate(client, interaction) {
           }
         }
 
+        const isV2 = interaction.message?.components?.[0]?.type === 17 || interaction.message?.flags?.has?.(32768);
+        if (isV2) {
+          const container = createSettingsContainer(interaction.guild, updatedSettings);
+          return interaction.update({ components: [container] });
+        }
         const newEmbed = createSettingsEmbed(interaction.guild, updatedSettings);
         const newMenu = createSettingsSelectMenu(updatedSettings);
-
         return interaction.update({ embeds: [newEmbed], components: [newMenu] });
       }
 
@@ -663,9 +685,13 @@ async function handleInteractionCreate(client, interaction) {
         const selectedLayers = interaction.values; // Mảng các giá trị được tích chọn
         const updatedSettings = settingsManager.update(guildId, { autoplayLayers: selectedLayers });
 
+        const isV2 = interaction.message?.components?.[0]?.type === 17 || interaction.message?.flags?.has?.(32768);
+        if (isV2) {
+          const container = createAutoplayLayersContainer(interaction.guild, updatedSettings);
+          return interaction.update({ components: [container] });
+        }
         const newEmbed = createAutoplayLayersEmbed(interaction.guild, updatedSettings);
         const newComponents = createAutoplayLayersComponents(updatedSettings);
-
         return interaction.update({ embeds: [newEmbed], components: newComponents });
       }
     }
@@ -680,40 +706,45 @@ async function handleInteractionCreate(client, interaction) {
       if (customId === 'btn_open_autoplay_layers' || customId === 'btn_layer_yt_only' || customId === 'btn_layer_yt_ai' || customId === 'btn_layer_default' || customId === 'btn_settings_back') {
         if (!isStrictAdmin(interaction.member)) {
           return interaction.reply({
-            embeds: [createErrorEmbed('Bạn không có quyền thực hiện thao tác này! Chỉ **Chủ sở hữu máy chủ** hoặc **Quản trị viên** mới có quyền cấu hình tầng Autoplay.')],
+            embeds: [createErrorEmbed(t(interaction.guildId, 'common.no_permission'))],
             flags: 64
           });
         }
 
         const guildId = interaction.guild.id;
+        const isV2 = interaction.message?.components?.[0]?.type === 17 || interaction.message?.flags?.has?.(32768);
 
         if (customId === 'btn_open_autoplay_layers') {
           const currentSettings = settingsManager.get(guildId);
-          const layersEmbed = createAutoplayLayersEmbed(interaction.guild, currentSettings);
-          const layersComponents = createAutoplayLayersComponents(currentSettings);
-          return interaction.reply({ embeds: [layersEmbed], components: layersComponents, flags: 64 });
+          const container = createAutoplayLayersContainer(interaction.guild, currentSettings);
+          return interaction.reply({ components: [container], flags: 32768 | 64 });
         }
 
         if (customId === 'btn_settings_back') {
           const currentSettings = settingsManager.get(guildId);
-          const settingsEmbed = createSettingsEmbed(interaction.guild, currentSettings);
-          const settingsMenu = createSettingsSelectMenu(currentSettings);
-          return interaction.update({ embeds: [settingsEmbed], components: [settingsMenu] });
+          const container = createSettingsContainer(interaction.guild, currentSettings);
+          if (isV2) {
+            return interaction.update({ components: [container] });
+          }
+          return interaction.reply({ components: [container], flags: 32768 | 64 });
         }
 
-        let newLayers = ['ytmix', 'ai', 'lastfm', 'heuristic'];
+        let newLayers = ['ytmix', 'lastfm', 'heuristic'];
         if (customId === 'btn_layer_yt_only') {
           newLayers = ['ytmix'];
         } else if (customId === 'btn_layer_yt_ai') {
           newLayers = ['ytmix', 'ai'];
         } else if (customId === 'btn_layer_default') {
-          newLayers = ['ytmix', 'ai', 'lastfm', 'heuristic'];
+          newLayers = ['ytmix', 'lastfm', 'heuristic'];
         }
 
         const updatedSettings = settingsManager.update(guildId, { autoplayLayers: newLayers });
+        if (isV2) {
+          const container = createAutoplayLayersContainer(interaction.guild, updatedSettings);
+          return interaction.update({ components: [container] });
+        }
         const newEmbed = createAutoplayLayersEmbed(interaction.guild, updatedSettings);
         const newComponents = createAutoplayLayersComponents(updatedSettings);
-
         return interaction.update({ embeds: [newEmbed], components: newComponents });
       }
 
@@ -743,7 +774,7 @@ async function handleInteractionCreate(client, interaction) {
         if (helpCommand && helpCommand.createHelpMenu) {
           const isEn = settingsManager.get(interaction.guild.id)?.language === 'en';
           const payload = helpCommand.createHelpMenu(tab, isAdmin, isEn);
-          return interaction.update(payload);
+          return interaction.update({ components: payload.components });
         }
       }
 
@@ -788,9 +819,8 @@ async function handleInteractionCreate(client, interaction) {
         }
 
         const guildSettings = settingsManager.get(interaction.guild.id);
-        const embed = createSettingsEmbed(interaction.guild, guildSettings);
-        const row = createSettingsSelectMenu(guildSettings);
-        return interaction.reply({ embeds: [embed], components: [row], flags: 64 });
+        const container = createSettingsContainer(interaction.guild, guildSettings);
+        return interaction.reply({ components: [container], flags: 32768 | 64 });
       }
 
       // Nút 🌐 Mở Web Player
@@ -948,7 +978,7 @@ async function handleInteractionCreate(client, interaction) {
 
         if (queue.currentSong?.is247 || queue.currentSong?.requestedBy === 'Auto (24/7)' || queue.currentSong?.requestedBy === 'Auto (24/7 Lofi)') {
           return interaction.reply({
-            embeds: [createErrorEmbed('❌ Không thể thêm nhạc nền chế độ 24/7 Lofi vào danh sách yêu thích! Hãy order một bài hát để thả tim nhé.')],
+            embeds: [createErrorEmbed('Không thể lưu đài Lofi 24/7 vào Yêu thích.')],
             flags: 64
           });
         }
@@ -1201,7 +1231,7 @@ async function handleInteractionCreate(client, interaction) {
       }
 
       if (!queue || !queue.voiceChannel || !queue.connection) {
-        return interaction.reply({ embeds: [createErrorEmbed(settingsManager.get(interaction.guildId)?.language === 'en' ? 'Bot is not in any Voice channel! Use `/join` or `/play <song>` first.' : 'Bot hiện chưa tham gia phòng Voice nào! Vui lòng dùng lệnh `/join` hoặc `/play <tên_bài>` để mời bot vào phòng trước.')], flags: 64 });
+        return interaction.reply({ embeds: [createErrorEmbed(settingsManager.get(interaction.guildId)?.language === 'en' ? 'Bot is not in Voice. Use `/join` or `/play` first.' : 'Bot chưa vào phòng Voice. Dùng `/join` hoặc `/play` trước.')], flags: 64 });
       }
 
       const memberVoice = interaction.member?.voice?.channel;
@@ -1296,7 +1326,7 @@ async function handleInteractionCreate(client, interaction) {
         // Khóa thao tác cấp độ Guild: ngăn nhiều người bấm hoặc 1 người bấm liên hoàn khi thao tác trước chưa xong
         if (queue._isProcessingAction) {
           return interaction.reply({
-            content: (settingsManager.get(interaction.guildId)?.language === 'en' ? '⏳ Action is being processed, please wait a moment!' : '⏳ Hệ thống đang xử lý thao tác trước đó, vui lòng đợi giây lát!'),
+            content: (settingsManager.get(interaction.guildId)?.language === 'en' ? 'Processing, please wait...' : 'Đang xử lý, chờ chút nhé...'),
             flags: 64
           }).catch(() => {});
         }
@@ -1306,7 +1336,7 @@ async function handleInteractionCreate(client, interaction) {
         const lastClickTime = buttonCooldownMap.get(guildActionKey) || 0;
         if (Date.now() - lastClickTime < 1500) {
           return interaction.reply({
-            content: (settingsManager.get(interaction.guildId)?.language === 'en' ? '⏳ Action is being processed, please wait a moment!' : '⏳ Hệ thống đang xử lý thao tác trước đó, vui lòng đợi giây lát!'),
+            content: (settingsManager.get(interaction.guildId)?.language === 'en' ? 'Processing, please wait...' : 'Đang xử lý, chờ chút nhé...'),
             flags: 64
           }).catch(() => {});
         }

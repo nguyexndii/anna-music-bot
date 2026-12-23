@@ -1,6 +1,6 @@
 const { SlashCommandBuilder, PermissionFlagsBits } = require('discord.js');
 const settingsManager = require('../structures/SettingsManager');
-const { createSettingsEmbed, createSettingsSelectMenu, createErrorEmbed } = require('../utils/embed');
+const { createSettingsContainer, createErrorEmbed } = require('../utils/embed');
 const { createContext } = require('../utils/commandHelper');
 const { isStrictAdmin } = require('../utils/permissionHelper');
 const { t } = require('../utils/i18n');
@@ -29,9 +29,8 @@ module.exports = {
     }
 
     const guildSettings = settingsManager.get(guildId);
-    const embed = createSettingsEmbed(ctx.guild, guildSettings);
-    const row = createSettingsSelectMenu(guildSettings);
+    const container = createSettingsContainer(ctx.guild, guildSettings);
 
-    return ctx.reply({ embeds: [embed], components: [row], flags: 64 });
+    return ctx.reply({ components: [container], flags: 32768 | (ctx.isInteraction ? 64 : 0) });
   }
 };

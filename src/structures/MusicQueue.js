@@ -103,10 +103,11 @@ class MusicQueue {
     const { lyricsEvents } = require('../utils/lyricsHelper');
     this._onLyricsFound = (event) => {
       if (!this.currentSong || this.isDestroyed || this.isStopped) return;
-      if (this.hasSyncedLyrics) return;
+      const isYoutubeCcUpgrade = Boolean(event?.isUpgrade && event?.lyricsData?.source === 'youtube_cc' && this.currentLyricSource !== 'youtube_cc');
+      if (this.hasSyncedLyrics && !isYoutubeCcUpgrade) return;
       const currentUrl = this.currentSong.url;
       if (event && event.url && currentUrl && event.url === currentUrl && event.lyricsData) {
-        this.cardRenderer.attachLateLyrics(this.currentSong, event.lyricsData);
+        this.cardRenderer.attachLateLyrics(this.currentSong, event.lyricsData, isYoutubeCcUpgrade);
       }
     };
     lyricsEvents.on('lyricsFound', this._onLyricsFound);

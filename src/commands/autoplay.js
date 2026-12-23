@@ -1,6 +1,6 @@
 const { SlashCommandBuilder, PermissionFlagsBits } = require('discord.js');
 const settingsManager = require('../structures/SettingsManager');
-const { createSuccessEmbed, createErrorEmbed, createAutoplayLayersEmbed, createAutoplayLayersComponents } = require('../utils/embed');
+const { createSuccessEmbed, createErrorEmbed, createAutoplayLayersContainer } = require('../utils/embed');
 const { createContext } = require('../utils/commandHelper');
 const { isStrictAdmin } = require('../utils/permissionHelper');
 const { t } = require('../utils/i18n');
@@ -46,9 +46,8 @@ module.exports = {
     const statusOption = ctx.options.getString('status');
 
     if (statusOption === 'layers' || (args && (args[0]?.toLowerCase() === 'layers' || args[0]?.toLowerCase() === 'layer'))) {
-      const layersEmbed = createAutoplayLayersEmbed(ctx.guild, current);
-      const layersComponents = createAutoplayLayersComponents(current);
-      return ctx.reply({ embeds: [layersEmbed], components: layersComponents, flags: 64 });
+      const container = createAutoplayLayersContainer(ctx.guild, current);
+      return ctx.reply({ components: [container], flags: 32768 | (ctx.isInteraction ? 64 : 0) });
     }
 
     let newVal;

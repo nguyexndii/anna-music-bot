@@ -64,7 +64,7 @@ module.exports = function createGuildRoutes(client, auth, routeState) {
       return res.status(404).json({ success: false, error: 'Không tìm thấy máy chủ' });
     }
 
-    const member = guild.members.cache.get(user.userId) || await guild.members.fetch(user.userId).catch(() => null);
+    const member = await auth.resolveFreshMember(guild, user.userId);
     const voiceState = guild.voiceStates?.cache?.get(user.userId);
     const userVoiceChannelId = voiceState?.channelId || member?.voice?.channelId || null;
     let userVoice = member?.voice?.channel || null;

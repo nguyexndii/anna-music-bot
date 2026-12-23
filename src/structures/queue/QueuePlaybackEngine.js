@@ -345,7 +345,10 @@ class QueuePlaybackEngine {
 
     this.queue._isPreloading = true;
     try {
-      const res = await createResource(nextTrack, 0, 0, { priority: 'low' });
+      const res = await createResource(nextTrack, 0, 0, {
+        priority: 'low',
+        inlineVolume: !(this.queue.volume === 100 && !this.queue.crossfadeDuration)
+      });
       if (res && !this.queue.isDestroyed && !this.queue.isStopped) {
         if (this.queue.preloadedResource) {
           this._cleanupResource(this.queue.preloadedResource);
@@ -910,7 +913,8 @@ class QueuePlaybackEngine {
         }
         resource = await createResource(this.currentSong, 0, initialSeekSeconds, {
           priority: 'high',
-          signal: playAbortController.signal
+          signal: playAbortController.signal,
+          inlineVolume: !(this.queue.volume === 100 && !this.queue.crossfadeDuration)
         });
       }
 
@@ -1237,9 +1241,6 @@ class QueuePlaybackEngine {
     if (this.currentResource) {
       this._cleanupResource(this.currentResource);
       this.currentResource = null;
-    }
-    if (global.gc) {
-      try { global.gc(); } catch (e) {}
     }
 
     const activeChannel = this.queue.voiceManager.getVoiceChannel();
@@ -1599,6 +1600,10 @@ class QueuePlaybackEngine {
     this.queue.volume = Math.max(0, Math.min(100, vol));
     if (this.currentResource && this.currentResource.volume) {
       this.currentResource.volume.setVolume(this.queue.volume / 100);
+    } else if (this.currentResource && !this.currentResource.volume && this.queue.volume !== 100 && this.currentSong && !this.queue.isStopped && !this.queue._isSeeking && !this.queue._seekAbortController) {
+      // Đang chạy OggOpus passthrough (100% không volume transformer) -> chuyển mượt sang pipeline PCM tại vị trí hiện tại
+      const currentSec = Math.floor((((this.currentSong.seekPosition || 0) * 1000) + (this.currentResource.playbackDuration || 0)) / 1000);
+      this.seek(currentSec).catch(() => {});
     }
     settingsManager.update(this.guild.id, { defaultVolume: this.queue.volume });
     this.scheduleCrossfade();
@@ -1666,7 +1671,11 @@ class QueuePlaybackEngine {
     }
 
     try {
-      const resource = await createResource(this.currentSong, 0, seekSeconds, { priority: 'high', signal: abortController.signal });
+      const resource = await createResource(this.currentSong, 0, seekSeconds, {
+        priority: 'high',
+        signal: abortController.signal,
+        inlineVolume: !(this.queue.volume === 100 && !this.queue.crossfadeDuration)
+      });
 
       if (this.queue._playbackEpoch !== seekEpoch || this.queue.isDestroyed || this.queue.isStopped) {
         if (resource) this._cleanupResource(resource);
@@ -1684,6 +1693,8 @@ class QueuePlaybackEngine {
       this.queue.paused = false;
       if (this.queue.hasSyncedLyrics) {
         this.queue.currentLyricIndex = -1;
+        this.queue._lastRenderedChunkIdx = -1;
+        this.queue._lastLyricsEditTime = 0;
         this.queue.cardRenderer.scheduleNextLyricUpdate(this.currentSong);
       }
 
@@ -1887,7 +1898,12 @@ class QueuePlaybackEngine {
     this.queue._skipRequested = true;
     this.queue._isPreviousAction = true;
     this.queue._pendingButtonAction = null;
-    this.player.stop();
+    if (this.player.state.status === AudioPlayerStatus.Idle) {
+      this.queue.isStopped = false;
+      this.playNext().catch(() => {});
+    } else {
+      this.player.stop();
+    }
     return true;
   }
 

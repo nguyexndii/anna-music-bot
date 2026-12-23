@@ -33,7 +33,8 @@ module.exports = {
     const payload = createNowPlayingCard(songForEmbed, queue);
 
     if (ctx.isInteraction) {
-      const replyMsg = await ctx.reply({ ...payload, flags: 32768, fetchReply: true });
+      const replyRes = await ctx.reply({ ...payload, flags: 32768, withResponse: true });
+      const replyMsg = replyRes?.resource?.message || replyRes;
       queue.nowPlayingMessage = replyMsg;
       return replyMsg;
     } else {

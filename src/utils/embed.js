@@ -544,8 +544,8 @@ function createNowPlayingCard(song, queue) {
       {
         type: 10,
         content: isEn
-          ? `-# Manage your music more professionally at Web Player: [Click here!](${webPlayerUrl})\n-# ${nextSongText}`
-          : `-# Quản lý âm nhạc chuyên nghiệp hơn tại Web Player: [Nhấn vào đây!](${webPlayerUrl})\n-# ${nextSongText}`
+          ? `-# [Open Web Player](${webPlayerUrl}) • ${nextSongText}`
+          : `-# [Mở Web Player](${webPlayerUrl}) • ${nextSongText}`
       }
     ]
   };
@@ -960,6 +960,71 @@ function createQueueDeleteSelectMenu(queue, page = 1, pageSize = 10, isEn = fals
   return new ActionRowBuilder().addComponents(selectMenu);
 }
 
+function createSettingsContainer(guild, settings) {
+  const isEn = settings.language === 'en';
+  const onText = isEn ? '`On`' : '`Bật`';
+  const offText = isEn ? '`Off`' : '`Tắt`';
+
+  const mode247Text = settings.mode247 ? onText : offText;
+  const autoplayText = settings.autoplay ? onText : offText;
+  const voteSkipText = settings.voteSkipEnabled ? onText : offText;
+  const voiceLockText = settings.lockedVoiceChannelId ? `<#${settings.lockedVoiceChannelId}>` : (isEn ? '`Any`' : '`Mọi phòng`');
+  const textLockText = settings.musicChannelId ? `<#${settings.musicChannelId}>` : (isEn ? '`Any`' : '`Mọi kênh`');
+  const logChannelText = settings.logChannelId ? `<#${settings.logChannelId}>` : offText;
+  const voiceStatusText = settings.updateVoiceStatus !== false ? onText : offText;
+  const djText = settings.djOnly
+    ? (settings.djRoleId ? `<@&${settings.djRoleId}>` : (isEn ? '`On`' : '`Bật`'))
+    : offText;
+  const timeoutText = settings.mode247 ? (isEn ? '`Off (24/7)`' : '`Tắt (24/7)`') : `\`${settings.emptyChannelTimeout || 60}s\``;
+  const volumeText = `\`${settings.defaultVolume}%\``;
+  const loopText = settings.loopMode === 'song' ? (isEn ? '`Track`' : '`Bài`') : settings.loopMode === 'queue' ? (isEn ? '`Queue`' : '`Hàng chờ`') : offText;
+  const announceText = settings.announceSongs ? onText : offText;
+  const skipOfftopicText = settings.autoSkipOfftopic !== false ? onText : offText;
+  const languageText = settings.language === 'vi' ? '`Tiếng Việt`' : '`English`';
+  const autoplayLayersText = (Array.isArray(settings.autoplayLayers) && settings.autoplayLayers.length > 0 ? settings.autoplayLayers : ['ytmix', 'lastfm', 'heuristic'])
+    .map(k => ({ ytmix: 'YT Mix', ai: 'AI', lastfm: 'Last.fm', heuristic: 'Heuristic' }[k] || k)).join(' → ');
+  const lyricsLayersText = (Array.isArray(settings.lyricsLayers) && settings.lyricsLayers.length > 0 ? settings.lyricsLayers : ['youtube_cc', 'zingmp3', 'lrclib', 'syncedlyrics'])
+    .map(k => ({ youtube_cc: 'YT CC', zingmp3: 'Zing', lrclib: 'LRCLIB', syncedlyrics: 'Micro' }[k] || k)).join(' → ');
+
+  const selectMenuRow = createSettingsSelectMenu(settings).toJSON();
+
+  return {
+    type: 17,
+    accent_color: 0x2B2D31,
+    components: [
+      {
+        type: 10,
+        content: isEn
+          ? `### ${EMOJI_TAG.settings} Settings — ${guild.name}\n-# Select an option below to update immediately.`
+          : `### ${EMOJI_TAG.settings} Cài Đặt — ${guild.name}\n-# Chọn một mục bên dưới để thay đổi ngay lập tức.`
+      },
+      { type: 14, divider: true, spacing: 1 },
+      {
+        type: 10,
+        content: isEn
+          ? `**Playback & Audio**\n• Volume: ${volumeText}  •  Loop: ${loopText}  •  24/7: ${mode247Text}\n• Autoplay: ${autoplayText} (\`${autoplayLayersText}\`)\n• Lyrics: \`${lyricsLayersText}\`  •  Auto-Trim MV: ${skipOfftopicText}`
+          : `**Phát Nhạc & Âm Thanh**\n• Âm lượng: ${volumeText}  •  Lặp: ${loopText}  •  Chế độ 24/7: ${mode247Text}\n• Tự phát: ${autoplayText} (\`${autoplayLayersText}\`)\n• Tầng Lyrics: \`${lyricsLayersText}\`  •  Cắt kịch MV: ${skipOfftopicText}`
+      },
+      { type: 14, divider: true, spacing: 1 },
+      {
+        type: 10,
+        content: isEn
+          ? `**Permissions & Channels**\n• DJ Mode: ${djText}  •  Vote Skip: ${voteSkipText}\n• Lock Voice: ${voiceLockText}  •  Lock Text: ${textLockText}  •  Log: ${logChannelText}`
+          : `**Phân Quyền & Kênh**\n• Chế độ DJ: ${djText}  •  Vote Skip: ${voteSkipText}\n• Khóa Voice: ${voiceLockText}  •  Khóa Chat: ${textLockText}  •  Log: ${logChannelText}`
+      },
+      { type: 14, divider: true, spacing: 1 },
+      {
+        type: 10,
+        content: isEn
+          ? `**Utilities**\n• Language: ${languageText}  •  Empty Timeout: ${timeoutText}\n• Announcements: ${announceText}  •  Voice Status: ${voiceStatusText}`
+          : `**Tiện Ích**\n• Ngôn ngữ: ${languageText}  •  Tự rời phòng: ${timeoutText}\n• Thông báo bài: ${announceText}  •  Voice Status: ${voiceStatusText}`
+      },
+      { type: 14, divider: true, spacing: 1 },
+      selectMenuRow
+    ]
+  };
+}
+
 function createSettingsEmbed(guild, settings) {
   const isEn = settings.language === 'en';
   const onText = isEn ? '`On`' : '`Bật`';
@@ -1054,10 +1119,20 @@ function createSettingsSelectMenu(settings) {
         .setValue('set_autoplay')
         .setEmoji(CUSTOM_EMOJIS.autoplay),
       new StringSelectMenuOptionBuilder()
-        .setLabel(isEn ? 'Autoplay Layers Configuration' : 'Cấu hình tầng Autoplay (Autoplay Layers)')
-        .setDescription(isEn ? 'Select & customize recommendation layers' : 'Tích chọn & tùy chỉnh thứ tự các tầng: YouTube Mix, Gemini AI...')
+        .setLabel(isEn ? 'Autoplay Layers' : 'Tầng Autoplay')
+        .setDescription(isEn ? 'Customize recommendation layers' : 'Tùy chỉnh thứ tự các tầng gợi ý nhạc')
         .setValue('set_autoplay_layers')
         .setEmoji(CUSTOM_EMOJIS.equalizer),
+      new StringSelectMenuOptionBuilder()
+        .setLabel(isEn ? 'Lyrics Priority' : 'Tầng Lời bài hát (Lyrics)')
+        .setDescription(isEn ? 'Switch between YouTube CC first / LRCLIB first' : 'Chuyển ưu tiên: YouTube CC trước / LRCLIB trước')
+        .setValue('set_lyrics_layers')
+        .setEmoji(CUSTOM_EMOJIS.lyrics),
+      new StringSelectMenuOptionBuilder()
+        .setLabel(isEn ? 'Vote Skip' : 'Bỏ phiếu qua bài (Vote Skip)')
+        .setDescription(isEn ? `Require votes to skip (Current: ${settings.voteSkipEnabled ? onText : offText})` : `Bật/Tắt bỏ phiếu qua bài (Hiện tại: ${settings.voteSkipEnabled ? onText : offText})`)
+        .setValue('set_vote_skip')
+        .setEmoji(CUSTOM_EMOJIS.skip),
       new StringSelectMenuOptionBuilder()
         .setLabel(isEn ? 'SponsorBlock Auto-Trim' : 'Tự cắt kịch MV YouTube (SponsorBlock)')
         .setDescription(isEn ? `Auto-skip video intro/outro sketches (Current: ${settings.autoSkipOfftopic !== false ? onText : offText})` : `Bỏ qua phân đoạn kịch mở đầu/kết thúc MV (Hiện tại: ${settings.autoSkipOfftopic !== false ? onText : offText})`)
@@ -1140,6 +1215,50 @@ const AUTOPLAY_LAYER_INFO = {
     desc: 'Tìm kiếm bài cùng ca sĩ hoặc bài nổi bật'
   }
 };
+
+function createAutoplayLayersContainer(guild, settings) {
+  const isEn = settings.language === 'en';
+  const activeLayers = (Array.isArray(settings.autoplayLayers) && settings.autoplayLayers.length > 0)
+    ? settings.autoplayLayers
+    : ['ytmix', 'lastfm', 'heuristic'];
+
+  const allKeys = ['ytmix', 'ai', 'lastfm', 'heuristic'];
+  const inactiveKeys = allKeys.filter(k => !activeLayers.includes(k));
+
+  const activeListText = activeLayers.map((key, idx) => {
+    const info = AUTOPLAY_LAYER_INFO[key] || { name: key, badge: EMOJI_TAG.musicNote };
+    return `\`#${idx + 1}\` ${info.badge} **${info.name}**`;
+  }).join('\n');
+
+  const inactiveListText = inactiveKeys.length > 0
+    ? inactiveKeys.map(key => `• ~~${(AUTOPLAY_LAYER_INFO[key] || { name: key }).name}~~`).join('  ')
+    : (isEn ? '*None*' : '*Không có*');
+
+  const [rowMenu, rowButtons] = createAutoplayLayersComponents(settings);
+
+  return {
+    type: 17,
+    accent_color: 0x2B2D31,
+    components: [
+      {
+        type: 10,
+        content: isEn
+          ? `### ${EMOJI_TAG.equalizer} Autoplay Layers — ${guild.name}\n-# Select active layers or pick a quick preset below.`
+          : `### ${EMOJI_TAG.equalizer} Tầng Autoplay — ${guild.name}\n-# Chọn các tầng hoạt động hoặc dùng Preset nhanh bên dưới.`
+      },
+      { type: 14, divider: true, spacing: 1 },
+      {
+        type: 10,
+        content: isEn
+          ? `**Active (By Priority):**\n${activeListText}\n\n**Disabled:** ${inactiveListText}`
+          : `**Đang bật (Theo ưu tiên):**\n${activeListText}\n\n**Đã tắt:** ${inactiveListText}`
+      },
+      { type: 14, divider: true, spacing: 1 },
+      rowMenu.toJSON(),
+      rowButtons.toJSON()
+    ]
+  };
+}
 
 function createAutoplayLayersEmbed(guild, settings) {
   const isEn = settings.language === 'en';
@@ -1315,8 +1434,10 @@ module.exports = {
   createQueueContainer,
   createQueuePaginationButtons,
   createQueueDeleteSelectMenu,
+  createSettingsContainer,
   createSettingsEmbed,
   createSettingsSelectMenu,
+  createAutoplayLayersContainer,
   createAutoplayLayersEmbed,
   createAutoplayLayersComponents,
   is247Track,

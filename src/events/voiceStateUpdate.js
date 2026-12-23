@@ -165,8 +165,8 @@ async function handleVoiceStateUpdate(client, oldState, newState) {
           userId: newState.id
         });
         queue.clearEmptyRoomTimer();
-        // Đánh thức luồng phát nhạc 24/7 khi có người bước vào phòng đang Sleep Mode (xử lý cả khi còn bài dở)
-        if (queue.mode247 && !queue.currentSong && !queue._isPlayingNext && !queue._isRecoveringSession && !queue._is247Loading) {
+        // Đánh thức luồng phát nhạc 24/7 khi có người bước vào phòng đang Sleep Mode (không tự phát nếu Admin đã bấm Dừng)
+        if (queue.mode247 && !queue.isStopped && !queue.currentSong && !queue._isPlayingNext && !queue._isRecoveringSession && !queue._is247Loading) {
           queue.isQueueOnHold = false;
           if (queue.songs.length > 0) {
             queue.playNext().catch(() => {});

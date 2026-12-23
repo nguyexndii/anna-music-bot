@@ -323,8 +323,7 @@ module.exports = {
 
       return ctx.reply({
         embeds: [createSuccessEmbed(isEn ? `Removed **${formatMarkdownTitle(result.removedSong.title, 60)}** from favorites!\nRemaining: **${result.total} songs**` : `Đã xóa bài **${formatMarkdownTitle(result.removedSong.title, 60)}** khỏi danh sách yêu thích!\nCòn lại: **${result.total} bài**`)],
-        flags: 64,
-        ephemeral: true
+        flags: 64
       });
     }
 

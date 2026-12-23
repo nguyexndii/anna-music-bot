@@ -50,7 +50,7 @@ module.exports = {
 
     const level = ctx.options.getInteger('level');
     if (level === null && (!args || args.length === 0)) {
-      return ctx.reply({ embeds: [createSuccessEmbed(`${EMOJI_TAG.volumeHigh} ${t(guildId, 'player.volume_set', { volume: queue.volume })}`)] });
+      return ctx.reply({ embeds: [createSuccessEmbed(t(guildId, 'player.volume_set', { volume: queue.volume }))] });
     }
 
     const vol = level !== null ? level : parseInt(args[0], 10);

@@ -394,16 +394,22 @@ function createDirectFfmpegStream(streamUrl, seekSeconds = 0, playDurationSec = 
     if (seekSeconds && Number(seekSeconds) > 0) {
       ffmpegArgs.push('-ss', String(Math.floor(Number(seekSeconds))));
     }
+    const useOggOpus = options?.inlineVolume === false;
     ffmpegArgs.push(
       '-thread_queue_size', '512',
       '-i', finalStreamUrl,
-      '-vn',
-      '-c:a', 'pcm_s16le',
-      '-f', 's16le',
-      '-ar', '48000',
-      '-ac', '2',
-      '-threads', '1'
+      '-vn'
     );
+    if (useOggOpus) {
+      const isWebmOpusUrl = /mime=audio%2Fwebm|itag=(?:251|250|249)\b/i.test(finalStreamUrl);
+      if (isWebmOpusUrl) {
+        ffmpegArgs.push('-c:a', 'copy', '-f', 'ogg');
+      } else {
+        ffmpegArgs.push('-c:a', 'libopus', '-b:a', '128k', '-vbr', 'on', '-compression_level', '2', '-frame_duration', '20', '-ar', '48000', '-ac', '2', '-f', 'ogg', '-threads', '1');
+      }
+    } else {
+      ffmpegArgs.push('-c:a', 'pcm_s16le', '-f', 's16le', '-ar', '48000', '-ac', '2', '-threads', '1');
+    }
     if (playDurationSec && Number(playDurationSec) > 0) {
       ffmpegArgs.push('-t', String(Math.ceil(Number(playDurationSec))));
     }
@@ -452,7 +458,7 @@ function createDirectFfmpegStream(streamUrl, seekSeconds = 0, playDurationSec = 
     });
 
     let firstChunkReceived = false;
-    const passThroughStream = new PassThrough({ highWaterMark: 1 << 19 });
+    const passThroughStream = new PassThrough({ highWaterMark: 1 << 20 });
     passThroughStream.on('error', (err) => {
       cleanupSignal();
       if (err.code !== 'EPIPE' && err.code !== 'ECONNRESET') {
@@ -478,8 +484,8 @@ function createDirectFfmpegStream(streamUrl, seekSeconds = 0, playDurationSec = 
       clearTimeout(safetyTimeout);
       cleanupSignal();
       const resource = createAudioResource(passThroughStream, {
-        inputType: StreamType.Raw,
-        inlineVolume: true
+        inputType: useOggOpus ? StreamType.OggOpus : StreamType.Raw,
+        inlineVolume: !useOggOpus
       });
       resource.destroy = () => {
         cleanupSignal();
@@ -530,16 +536,19 @@ function createDirectFileStream(filePath, seekSeconds = 0, playDurationSec = 0, 
     if (seekSeconds && Number(seekSeconds) > 0) {
       ffmpegArgs.push('-ss', String(Math.floor(Number(seekSeconds))));
     }
+    const useOggOpus = options?.inlineVolume === false;
     ffmpegArgs.push(
       '-thread_queue_size', '512',
       '-i', filePath,
-      '-vn',
-      '-c:a', 'pcm_s16le',
-      '-f', 's16le',
-      '-ar', '48000',
-      '-ac', '2',
-      '-threads', '1'
+      '-vn'
     );
+    if (useOggOpus && /\.opus$/i.test(filePath)) {
+      ffmpegArgs.push('-c:a', 'copy', '-f', 'ogg');
+    } else if (useOggOpus) {
+      ffmpegArgs.push('-c:a', 'libopus', '-b:a', '128k', '-vbr', 'on', '-compression_level', '2', '-frame_duration', '20', '-ar', '48000', '-ac', '2', '-f', 'ogg', '-threads', '1');
+    } else {
+      ffmpegArgs.push('-c:a', 'pcm_s16le', '-f', 's16le', '-ar', '48000', '-ac', '2', '-threads', '1');
+    }
     if (playDurationSec && Number(playDurationSec) > 0) {
       ffmpegArgs.push('-t', String(Math.ceil(Number(playDurationSec))));
     }
@@ -589,7 +598,7 @@ function createDirectFileStream(filePath, seekSeconds = 0, playDurationSec = 0, 
     });
 
     let firstChunkReceived = false;
-    const passThroughStream = new PassThrough({ highWaterMark: 1 << 19 });
+    const passThroughStream = new PassThrough({ highWaterMark: 1 << 20 });
     passThroughStream.on('error', (err) => {
       cleanupSignal();
       if (err.code !== 'EPIPE' && err.code !== 'ECONNRESET') {
@@ -617,8 +626,8 @@ function createDirectFileStream(filePath, seekSeconds = 0, playDurationSec = 0, 
       clearTimeout(safetyTimeout);
       cleanupSignal();
       const resource = createAudioResource(passThroughStream, {
-        inputType: StreamType.Raw,
-        inlineVolume: true
+        inputType: useOggOpus ? StreamType.OggOpus : StreamType.Raw,
+        inlineVolume: !useOggOpus
       });
       resource.destroy = () => {
         cleanupSignal();
@@ -725,18 +734,19 @@ async function createSingleStream(targetQueryOrUrl, crossfadeSeconds = 0, seekSe
       ffmpegArgs.push('-ss', String(Math.floor(Number(seekSeconds))));
     }
 
+    const useOggOpus = options?.inlineVolume === false;
     ffmpegArgs.push(
       '-analyzeduration', '0',
       '-probesize', '64k',
       '-thread_queue_size', '512',
       '-i', 'pipe:0',
-      '-vn',
-      '-c:a', 'pcm_s16le',
-      '-f', 's16le',
-      '-ar', '48000',
-      '-ac', '2',
-      '-threads', '1'
+      '-vn'
     );
+    if (useOggOpus) {
+      ffmpegArgs.push('-c:a', 'libopus', '-b:a', '128k', '-vbr', 'on', '-compression_level', '2', '-frame_duration', '20', '-ar', '48000', '-ac', '2', '-f', 'ogg', '-threads', '1');
+    } else {
+      ffmpegArgs.push('-c:a', 'pcm_s16le', '-f', 's16le', '-ar', '48000', '-ac', '2', '-threads', '1');
+    }
     if (playDurationSec && Number(playDurationSec) > 0) {
       ffmpegArgs.push('-t', String(Math.ceil(Number(playDurationSec))));
     }
@@ -848,7 +858,7 @@ async function createSingleStream(targetQueryOrUrl, crossfadeSeconds = 0, seekSe
     ytdlpStreamProcess.on('close', onYtdlpEnd);
 
     let firstChunkReceived = false;
-    const passThroughStream = new PassThrough({ highWaterMark: 1 << 19 });
+    const passThroughStream = new PassThrough({ highWaterMark: 1 << 20 });
     passThroughStream.on('error', (err) => {
       if (err.code !== 'EPIPE' && err.code !== 'ECONNRESET') {
         console.warn('[PassThroughStream Error]:', err.message);
@@ -883,8 +893,8 @@ async function createSingleStream(targetQueryOrUrl, crossfadeSeconds = 0, seekSe
       }
 
       const resource = createAudioResource(passThroughStream, {
-        inputType: StreamType.Raw,
-        inlineVolume: true
+        inputType: useOggOpus ? StreamType.OggOpus : StreamType.Raw,
+        inlineVolume: !useOggOpus
       });
 
       resource.destroy = () => {

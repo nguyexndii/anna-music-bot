@@ -303,10 +303,20 @@ async function resolveDirectStreamUrl(targetUrl, forceMirror = false) {
     return lines.find(s => s.startsWith('http')) || null;
   };
 
+  const execLowPriorityYtdlp = async (opts) => {
+    const proc = ytdlp.exec('', opts, { detached: process.platform !== 'win32' });
+    registerProcess(proc);
+    if (process.platform === 'linux' && proc?.pid) {
+      try { os.setPriority(proc.pid, 10); } catch (e) {}
+    }
+    const res = await proc;
+    return typeof res === 'string' ? res : (res?.stdout || '');
+  };
+
   // Ưu tiên 1: player_client=android không cookie (nhanh ~2-4s, phát trực tiếp FFmpeg không bị 403/PO-Token như android_vr)
   try {
     const fastOpts = { ...baseOpts, extractorArgs: 'youtube:player_client=android' };
-    const directUrl = await ytdlp('', fastOpts);
+    const directUrl = await execLowPriorityYtdlp(fastOpts);
     let urlStr = parseUrl(directUrl);
     if (urlStr) {
       urlStr = applyGgcMirrorFallback(urlStr, forceMirror);
@@ -320,7 +330,7 @@ async function resolveDirectStreamUrl(targetUrl, forceMirror = false) {
     const opts = { ...baseOpts, extractorArgs: 'youtube:player_client=tv,web_embedded,mweb' };
     const cFile = getCookiesFile();
     if (cFile) opts.cookies = cFile;
-    const directUrl = await ytdlp('', opts);
+    const directUrl = await execLowPriorityYtdlp(opts);
     let urlStr = parseUrl(directUrl);
     if (urlStr) {
       urlStr = applyGgcMirrorFallback(urlStr, forceMirror);

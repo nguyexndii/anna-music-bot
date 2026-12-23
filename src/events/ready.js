@@ -136,8 +136,8 @@ async function handleReady(client) {
             }
           }
         }
-        // Luôn chạy GC nếu heap vượt quá 180MB (chống tích tụ tràn bộ nhớ 512MB) hoặc khi phòng nghỉ
-        if (!anyPlaying || heapMBBefore > 180) {
+        // Chỉ chạy GC thủ công khi KHÔNG có phòng nào đang phát nhạc để tránh treo Stop-The-World gây giật tiếng
+        if (!anyPlaying) {
           global.gc();
         }
       }

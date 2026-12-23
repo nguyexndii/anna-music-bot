@@ -182,7 +182,8 @@ module.exports = function createPlayerRoutes(client, auth, routeState) {
     }
 
     // Nếu máy chủ đã khóa kênh Voice cố định (lockedVoiceChannelId)
-    const lockCheck = await checkLockedVoice(guildSettings, userVoice, guild, botMember);
+    const isCallerAdmin = await auth.checkIsAdmin(guildId, user.userId);
+    const lockCheck = await checkLockedVoice(guildSettings, userVoice, guild, botMember, isCallerAdmin);
     if (!lockCheck.allowed) {
       return res.status(lockCheck.status).json({
         success: false,
@@ -561,7 +562,7 @@ module.exports = function createPlayerRoutes(client, auth, routeState) {
         return res.status(403).json({
           success: false,
           code: 'PERMISSION_DENIED',
-          error: 'Chỉ Quản trị viên hoặc DJ mới có quyền xóa toàn bộ hàng chờ khi phòng có từ 2 người nghe trở lên!'
+          error: 'Cần quyền DJ/Admin để xóa hết khi phòng có ≥ 2 người.'
         });
       }
 
@@ -570,7 +571,7 @@ module.exports = function createPlayerRoutes(client, auth, routeState) {
         return res.status(403).json({
           success: false,
           code: 'PERMISSION_DENIED',
-          error: 'Chỉ Quản trị viên hoặc DJ mới có quyền nhảy cóc bài hát khi phòng có từ 2 người nghe trở lên!'
+          error: 'Cần quyền DJ/Admin để phát ngay khi phòng có ≥ 2 người.'
         });
       }
 
@@ -579,7 +580,7 @@ module.exports = function createPlayerRoutes(client, auth, routeState) {
         return res.status(403).json({
           success: false,
           code: 'PERMISSION_DENIED',
-          error: 'Chỉ Quản trị viên hoặc DJ mới có quyền chuyển đổi sang chế độ Lofi 24/7 khi đang có người nghe!'
+          error: 'Cần quyền DJ/Admin để chuyển Lofi 24/7 khi phòng có ≥ 2 người.'
         });
       }
 
@@ -607,7 +608,7 @@ module.exports = function createPlayerRoutes(client, auth, routeState) {
       if (isLofiActionBlocked && blocked247Actions.includes(action)) {
         return res.status(400).json({
           success: false,
-          error: 'Đang phát Radio Lofi 24/7 tự động. Hãy order bài hát mới để tương tác!'
+          error: 'Đang phát Lofi 24/7 — hãy thêm bài để điều khiển.'
         });
       }
 
@@ -652,7 +653,7 @@ module.exports = function createPlayerRoutes(client, auth, routeState) {
           if (member) {
             const skipResult = queue.checkOrCastSkipVote(member);
             if (skipResult.status === 'skipped') {
-              resultMessage = `Đã chuyển bài hát tiếp theo bởi @${user.displayName || user.username}`;
+              resultMessage = 'Đã qua bài';
               if (skipResult.reason === 'vote_passed') {
                 queue.textChannel?.send(t(guildId, 'skip.vote_passed', {
                   title: skipResult.title,
@@ -678,7 +679,7 @@ module.exports = function createPlayerRoutes(client, auth, routeState) {
             }
           } else {
             queue.skip();
-            resultMessage = `Đã chuyển bài hát tiếp theo bởi @${user.displayName || user.username}`;
+            resultMessage = 'Đã qua bài';
           }
           break;
         }
@@ -694,7 +695,7 @@ module.exports = function createPlayerRoutes(client, auth, routeState) {
           if (humanCount >= 2 && !isManager) {
             return res.status(403).json({
               success: false,
-              error: 'Chỉ Quản trị viên hoặc DJ mới có quyền thay đổi vị trí bài hát khi phòng có từ 2 người nghe trở lên!'
+              error: 'Cần quyền DJ/Admin để sắp xếp khi phòng có ≥ 2 người.'
             });
           }
           const { from, to } = value || {};
@@ -730,7 +731,7 @@ module.exports = function createPlayerRoutes(client, auth, routeState) {
           if (humanCount >= 2 && !isManager) {
             return res.status(403).json({
               success: false,
-              error: 'Chỉ Quản trị viên hoặc DJ mới có quyền phát ngay bài hát (nhảy cóc hàng chờ) khi phòng có từ 2 người nghe trở lên!'
+              error: 'Cần quyền DJ/Admin để phát ngay khi phòng có ≥ 2 người.'
             });
           }
           let targetQueue = queue;
@@ -942,7 +943,7 @@ module.exports = function createPlayerRoutes(client, auth, routeState) {
           if (humanCount >= 2 && !isManager) {
             return res.status(403).json({
               success: false,
-              error: 'Chỉ Quản trị viên hoặc DJ mới có quyền xóa toàn bộ hàng chờ khi phòng có từ 2 người nghe trở lên!'
+              error: 'Cần quyền DJ/Admin để xóa hết khi phòng có ≥ 2 người.'
             });
           }
           if (queue) {
@@ -1123,7 +1124,7 @@ module.exports = function createPlayerRoutes(client, auth, routeState) {
                 return res.status(403).json({
                   success: false,
                   code: 'PERMISSION_DENIED',
-                  error: 'Bạn chỉ có quyền xóa các bài hát do chính mình yêu cầu khi phòng có từ 2 người trở lên!'
+                  error: 'Bạn chỉ xóa được bài do mình thêm.'
                 });
               }
             }
@@ -1143,7 +1144,7 @@ module.exports = function createPlayerRoutes(client, auth, routeState) {
                 return res.status(403).json({
                   success: false,
                   code: 'PERMISSION_DENIED',
-                  error: 'Bạn chỉ có quyền xóa các bài hát do chính mình yêu cầu khi phòng có từ 2 người trở lên!'
+                  error: 'Bạn chỉ xóa được bài do mình thêm.'
                 });
               }
               const removed = queue.removeSong(idx);

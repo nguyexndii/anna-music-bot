@@ -74,11 +74,6 @@ class SettingsManager {
           const merged = { ...DEFAULT_GUILD_SETTINGS, ...guildSettings };
           merged.autoplayLayers = cleanAutoplayLayers(merged.autoplayLayers);
           merged.lyricsLayers = cleanLyricsLayers(merged.lyricsLayers);
-          // Tắt triệt để Crossfade giả lập cũ (3s hoặc 10s) đã lưu trước đây để không gây phập phù âm lượng
-          if (merged.crossfadeDuration > 0) {
-            merged.crossfadeDuration = 0;
-            hasMigrated = true;
-          }
           this.settings.set(guildId, merged);
         }
         if (hasMigrated) {
@@ -215,7 +210,6 @@ class SettingsManager {
           delete merged.updatedAt;
           merged.autoplayLayers = cleanAutoplayLayers(merged.autoplayLayers);
           merged.lyricsLayers = cleanLyricsLayers(merged.lyricsLayers);
-          if (merged.crossfadeDuration > 0) merged.crossfadeDuration = 0;
           this.settings.set(doc.guildId, merged);
           count++;
         }

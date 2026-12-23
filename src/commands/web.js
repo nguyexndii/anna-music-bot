@@ -4,7 +4,7 @@ const { generateWebToken } = require('../utils/tokenHelper');
 const { registerWebSession } = require('../utils/webSessionManager');
 const { getActiveTunnelUrl } = require('../utils/statusNotifier');
 const { createErrorEmbed, CUSTOM_EMOJIS, EMOJI_TAG } = require('../utils/embed');
-const { isAllowedVoiceChannel } = require('../utils/permissionHelper');
+const { isAllowedVoiceChannel, isStrictAdmin } = require('../utils/permissionHelper');
 const settingsManager = require('../structures/SettingsManager');
 const { createContext } = require('../utils/commandHelper');
 const config = require('../config');
@@ -49,7 +49,7 @@ module.exports = {
     }
 
     // 3. Tạo User data và Magic Token (kèm PIN 6 số hiệu lực 2 phút, session 24 giờ)
-    const isAdmin = member?.permissions?.has('Administrator') || member?.permissions?.has('ManageGuild') || guild.ownerId === author.id;
+    const isAdmin = isStrictAdmin(member);
     const avatarUrl = author.displayAvatarURL({ dynamic: true, size: 256 });
     const userData = {
       userId: author.id,

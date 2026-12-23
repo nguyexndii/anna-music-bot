@@ -1,14 +1,8 @@
-const {
-  SlashCommandBuilder,
-  EmbedBuilder,
-  ActionRowBuilder,
-  ButtonBuilder,
-  ButtonStyle
-} = require('discord.js');
+const { SlashCommandBuilder } = require('discord.js');
 const { createContext } = require('../utils/commandHelper');
 const { CUSTOM_EMOJIS, EMOJI_TAG } = require('../utils/embed');
+const { isStrictAdmin } = require('../utils/permissionHelper');
 const settingsManager = require('../structures/SettingsManager');
-const config = require('../config');
 
 function createHelpMenu(activeTab = 'music', isAdmin = false, isEn = false) {
   let cleanTab = 'music';
@@ -106,10 +100,12 @@ function createHelpMenu(activeTab = 'music', isAdmin = false, isEn = false) {
         ? `${EMOJI_TAG.settings} Utility Commands`
         : `${EMOJI_TAG.settings} Tiện Ích • Utility Commands`,
       desc: isEnglish ? [
+        `**/top** (or **/bxh**) — View top played songs leaderboard`,
         `**/ping** — Check bot network latency and status`,
         `**/feedback** \`<message>\` — Send feedback or bug reports to developers`,
         `**/help** (or **/h**) — Open this comprehensive guide`
       ].join('\n') : [
+        `**/top** (hoặc **/bxh**) — Xem bảng xếp hạng bài hát nghe nhiều nhất`,
         `**/ping** — Kiểm tra độ trễ (latency) và trạng thái hoạt động của bot`,
         `**/feedback** \`<nội_dung>\` — Gửi góp ý / báo lỗi trực tiếp tới nhà phát triển`,
         `**/help** (hoặc **/h**) — Mở bảng hướng dẫn sử dụng toàn diện này`
@@ -145,44 +141,37 @@ function createHelpMenu(activeTab = 'music', isAdmin = false, isEn = false) {
   }
 
   const current = tabs[cleanTab] || tabs.music;
-
-  const embed = new EmbedBuilder()
-    .setTitle(current.title)
-    .setDescription(current.desc)
-    .setColor(cleanTab === 'admin' ? '#2ecc71' : (config.embedColor || '#5865F2'))
-    .setFooter({ text: current.footer });
-
   const langSuffix = isEnglish ? '_en' : '';
-  const row1 = new ActionRowBuilder().addComponents(
-    new ButtonBuilder()
-      .setCustomId(`help_tab_music${langSuffix}`)
-      .setLabel(isEnglish ? 'Music' : 'Âm Nhạc')
-      .setStyle(cleanTab === 'music' ? ButtonStyle.Primary : ButtonStyle.Secondary),
-    new ButtonBuilder()
-      .setCustomId(`help_tab_queue${langSuffix}`)
-      .setLabel(isEnglish ? 'Queue' : 'Hàng Chờ')
-      .setStyle(cleanTab === 'queue' ? ButtonStyle.Primary : ButtonStyle.Secondary),
-    new ButtonBuilder()
-      .setCustomId(`help_tab_controls${langSuffix}`)
-      .setLabel(isEnglish ? 'Controls' : 'Điều Khiển')
-      .setStyle(cleanTab === 'controls' ? ButtonStyle.Primary : ButtonStyle.Secondary),
-    new ButtonBuilder()
-      .setCustomId(`help_tab_utility${langSuffix}`)
-      .setLabel(isEnglish ? 'Utility' : 'Tiện Ích')
-      .setStyle(cleanTab === 'utility' ? ButtonStyle.Primary : ButtonStyle.Secondary)
-  );
+
+  const navButtons = [
+    { type: 2, style: cleanTab === 'music' ? 1 : 2, custom_id: `help_tab_music${langSuffix}`, label: isEnglish ? 'Music' : 'Âm Nhạc', emoji: CUSTOM_EMOJIS.musicNote },
+    { type: 2, style: cleanTab === 'queue' ? 1 : 2, custom_id: `help_tab_queue${langSuffix}`, label: isEnglish ? 'Queue' : 'Hàng Chờ', emoji: CUSTOM_EMOJIS.queue },
+    { type: 2, style: cleanTab === 'controls' ? 1 : 2, custom_id: `help_tab_controls${langSuffix}`, label: isEnglish ? 'Controls' : 'Điều Khiển', emoji: CUSTOM_EMOJIS.equalizer },
+    { type: 2, style: cleanTab === 'utility' ? 1 : 2, custom_id: `help_tab_utility${langSuffix}`, label: isEnglish ? 'Utility' : 'Tiện Ích', emoji: CUSTOM_EMOJIS.star }
+  ];
 
   if (isAdmin) {
-    row1.addComponents(
-      new ButtonBuilder()
-        .setCustomId(`help_tab_admin${langSuffix}`)
-        .setLabel(isEnglish ? '⚙️ Admin' : '⚙️ Quản Trị')
-        .setStyle(cleanTab === 'admin' ? ButtonStyle.Success : ButtonStyle.Secondary)
-    );
+    navButtons.push({
+      type: 2,
+      style: cleanTab === 'admin' ? 1 : 2,
+      custom_id: `help_tab_admin${langSuffix}`,
+      label: isEnglish ? 'Admin' : 'Quản Trị',
+      emoji: CUSTOM_EMOJIS.settings
+    });
   }
 
-  const components = [row1];
-  return { embeds: [embed], components };
+  const container = {
+    type: 17,
+    accent_color: 0x2B2D31,
+    components: [
+      { type: 10, content: `### ${current.title}\n${current.desc}` },
+      { type: 14, divider: true, spacing: 1 },
+      { type: 1, components: navButtons },
+      { type: 10, content: `-# ${current.footer}` }
+    ]
+  };
+
+  return { components: [container], flags: 32768 };
 }
 
 module.exports = {
@@ -198,13 +187,11 @@ module.exports = {
   createHelpMenu,
   async execute(source, args) {
     const ctx = createContext(source, args);
-    const isOwner = ctx.guild?.ownerId === ctx.user.id;
-    const hasAdminPerm = ctx.member?.permissions?.has('Administrator') || ctx.member?.permissions?.has('ManageGuild');
-    const isAdmin = Boolean(isOwner || hasAdminPerm);
+    const isAdmin = isStrictAdmin(ctx.member);
     const isEn = ctx.guild?.id && settingsManager.get(ctx.guild.id)?.language === 'en';
     const payload = createHelpMenu('music', isAdmin, isEn);
     if (ctx.isInteraction) {
-      payload.flags = 64;
+      payload.flags = 32768 | 64;
     }
     return ctx.reply(payload);
   }

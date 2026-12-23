@@ -312,7 +312,13 @@ function initStatusNotifier(client, options = {}) {
   }, 6 * 60 * 60 * 1000);
 
   // 7. Lập lịch tự động giám sát Web Player (/web) & Cloudflare Tunnel
-  // Kiểm tra lần đầu sau 30 giây, sau đó kiểm tra định kỳ mỗi 5 phút
+  // Làm mới cache Tunnel URL bất đồng bộ ngay khi khởi động và định kỳ mỗi 60 giây
+  refreshActiveTunnelUrlAsync().catch(() => {});
+  setInterval(() => {
+    refreshActiveTunnelUrlAsync().catch(() => {});
+  }, 60 * 1000);
+
+  // Kiểm tra sức khỏe Web Player lần đầu sau 30 giây, sau đó kiểm tra định kỳ mỗi 5 phút
   setTimeout(() => {
     checkWebPlayerHealth(client, adminId).catch(() => {});
     checkTunnelUrlChange(client, adminId).catch(() => {});
@@ -506,52 +512,85 @@ function isCleanTunnelUrl(url) {
 }
 
 let currentKnownTunnelUrl = '';
+let cachedTunnelUrl = '';
+let isRefreshingTunnelUrl = false;
 
-/**
- * Tự động nhận diện URL trycloudflare.com hoặc Named Tunnel mới nhất
- * Thứ tự ưu tiên:
- * 1. Biến môi trường TUNNEL_URL
- * 2. File log PM2 mới nhất (quét từ cuối file) và tự động cập nhật active_tunnel.url
- * 3. File data/active_tunnel.url
- */
-function getActiveTunnelUrl() {
-  // 1. Biến môi trường
-  if (process.env.TUNNEL_URL && isCleanTunnelUrl(process.env.TUNNEL_URL)) {
-    return process.env.TUNNEL_URL.trim().replace(/\/$/, '');
+async function readLastBytesAsync(filePath, maxBytes = 524288) {
+  let fh = null;
+  try {
+    fh = await fs.promises.open(filePath, 'r');
+    const stat = await fh.stat();
+    const fileSize = stat.size;
+    if (fileSize === 0) return '';
+    const bytesToRead = Math.min(fileSize, maxBytes);
+    const buffer = Buffer.alloc(bytesToRead);
+    const position = fileSize - bytesToRead;
+    await fh.read(buffer, 0, bytesToRead, position);
+    return buffer.toString('utf8');
+  } catch (e) {
+    return '';
+  } finally {
+    if (fh) await fh.close().catch(() => {});
   }
+}
 
-  // Danh sách các file active_tunnel.url ứng viên
-  const candidateUrlFiles = [
-    process.env.TUNNEL_URL_FILE,
-    process.env.ACTIVE_TUNNEL_FILE,
-    path.resolve(__dirname, '../../data/active_tunnel.url'),
-    path.resolve(process.cwd(), 'data/active_tunnel.url'),
-    path.resolve(process.cwd(), 'anna/anna-music-bot/data/active_tunnel.url'),
-    path.resolve(__dirname, '../../../../data/active_tunnel.url'),
-    '/root/anna-music-bot/data/active_tunnel.url',
-    '/root/data/active_tunnel.url'
-  ].filter(Boolean);
+async function readFirstBytesAsync(filePath, maxBytes = 65536) {
+  let fh = null;
+  try {
+    fh = await fs.promises.open(filePath, 'r');
+    const stat = await fh.stat();
+    const fileSize = stat.size;
+    if (fileSize === 0) return '';
+    const bytesToRead = Math.min(fileSize, maxBytes);
+    const buffer = Buffer.alloc(bytesToRead);
+    await fh.read(buffer, 0, bytesToRead, 0);
+    return buffer.toString('utf8');
+  } catch (e) {
+    return '';
+  } finally {
+    if (fh) await fh.close().catch(() => {});
+  }
+}
 
-  // 2. Ưu tiên đọc file log PM2 mới nhất
-  const logFiles = [
-    process.env.TUNNEL_LOG_FILE,
-    '/root/.pm2/logs/anna-tunnel-error.log',
-    '/root/.pm2/logs/anna-tunnel-out.log',
-    path.join(process.env.HOME || process.env.USERPROFILE || '', '.pm2/logs/anna-tunnel-error.log'),
-    path.join(process.env.HOME || process.env.USERPROFILE || '', '.pm2/logs/anna-tunnel-out.log')
-  ].filter(Boolean);
+async function refreshActiveTunnelUrlAsync() {
+  if (process.env.TUNNEL_URL && isCleanTunnelUrl(process.env.TUNNEL_URL)) {
+    cachedTunnelUrl = process.env.TUNNEL_URL.trim().replace(/\/$/, '');
+    return cachedTunnelUrl;
+  }
+  if (isRefreshingTunnelUrl) return cachedTunnelUrl;
+  isRefreshingTunnelUrl = true;
 
-  let latestFromLog = '';
-  for (const logPath of logFiles) {
-    try {
-      if (fs.existsSync(logPath)) {
-        // Đọc 512KB cuối cùng của file log
-        const tailContent = readLastBytesSync(logPath, 524288);
+  try {
+    const candidateUrlFiles = [
+      process.env.TUNNEL_URL_FILE,
+      process.env.ACTIVE_TUNNEL_FILE,
+      path.resolve(__dirname, '../../data/active_tunnel.url'),
+      path.resolve(process.cwd(), 'data/active_tunnel.url'),
+      path.resolve(process.cwd(), 'anna/anna-music-bot/data/active_tunnel.url'),
+      path.resolve(__dirname, '../../../../data/active_tunnel.url'),
+      '/root/anna-music-bot/data/active_tunnel.url',
+      '/root/data/active_tunnel.url'
+    ].filter(Boolean);
+
+    const logFiles = [
+      process.env.TUNNEL_LOG_FILE,
+      '/root/.pm2/logs/anna-tunnel-error.log',
+      '/root/.pm2/logs/anna-tunnel-out.log',
+      path.join(process.env.HOME || process.env.USERPROFILE || '', '.pm2/logs/anna-tunnel-error.log'),
+      path.join(process.env.HOME || process.env.USERPROFILE || '', '.pm2/logs/anna-tunnel-out.log')
+    ].filter(Boolean);
+
+    let latestFromLog = '';
+    for (const logPath of logFiles) {
+      try {
+        const stat = await fs.promises.stat(logPath).catch(() => null);
+        if (!stat || !stat.isFile()) continue;
+
+        const tailContent = await readLastBytesAsync(logPath, 524288);
         let matches = [...tailContent.matchAll(/https:\/\/[a-zA-Z0-9.-]+\.trycloudflare\.com/gi)];
 
-        // Nếu file log phình to và URL được sinh từ lúc bắt đầu chạy, đọc thêm 64KB đầu
-        if ((!matches || matches.length === 0) && fs.statSync(logPath).size > 524288) {
-          const headContent = readFirstBytesSync(logPath, 65536);
+        if ((!matches || matches.length === 0) && stat.size > 524288) {
+          const headContent = await readFirstBytesAsync(logPath, 65536);
           matches = [...headContent.matchAll(/https:\/\/[a-zA-Z0-9.-]+\.trycloudflare\.com/gi)];
         }
 
@@ -565,48 +604,75 @@ function getActiveTunnelUrl() {
           }
         }
         if (latestFromLog) break;
-      }
-    } catch (e) {}
-  }
-
-  if (latestFromLog) {
-    // Tự động ghi đè URL mới vào các file active_tunnel.url nếu khác biệt
-    for (const filePath of candidateUrlFiles) {
-      try {
-        const dir = path.dirname(filePath);
-        if (fs.existsSync(dir)) {
-          let currentContent = '';
-          if (fs.existsSync(filePath)) {
-            currentContent = fs.readFileSync(filePath, 'utf8').trim();
-          }
-          if (currentContent !== latestFromLog) {
-            fs.writeFileSync(filePath, latestFromLog + '\n', 'utf8');
-          }
-        }
       } catch (e) {}
     }
-    return latestFromLog;
-  }
 
-  // 3. Fallback đọc file data/active_tunnel.url khi log chưa có
-  for (const filePath of candidateUrlFiles) {
-    try {
-      if (fs.existsSync(filePath)) {
-        const rawContent = fs.readFileSync(filePath, 'utf8').trim();
+    if (latestFromLog) {
+      cachedTunnelUrl = latestFromLog;
+      for (const filePath of candidateUrlFiles) {
+        try {
+          const dir = path.dirname(filePath);
+          const dirStat = await fs.promises.stat(dir).catch(() => null);
+          if (dirStat && dirStat.isDirectory()) {
+            const currentContent = await fs.promises.readFile(filePath, 'utf8').then(s => s.trim()).catch(() => '');
+            if (currentContent !== latestFromLog) {
+              await fs.promises.writeFile(filePath, latestFromLog + '\n', 'utf8');
+            }
+          }
+        } catch (e) {}
+      }
+      return cachedTunnelUrl;
+    }
+
+    for (const filePath of candidateUrlFiles) {
+      try {
+        const rawContent = await fs.promises.readFile(filePath, 'utf8').then(s => s.trim()).catch(() => '');
+        if (!rawContent) continue;
         const lines = rawContent.split(/\r?\n/);
         for (const line of lines) {
           const match = line.match(/https:\/\/[a-zA-Z0-9.-]+\.trycloudflare\.com/i)
             || line.match(/https?:\/\/[a-zA-Z0-9.-]+(?::\d+)?/i);
           if (match && isCleanTunnelUrl(match[0])) {
-            return match[0].replace(/\/$/, '');
+            cachedTunnelUrl = match[0].replace(/\/$/, '');
+            return cachedTunnelUrl;
           }
         }
-      }
-    } catch (e) {}
+      } catch (e) {}
+    }
+  } finally {
+    isRefreshingTunnelUrl = false;
   }
 
-  // Tuyệt đối không fallback về domain chết
-  return '';
+  return cachedTunnelUrl;
+}
+
+/**
+ * Trả về URL Tunnel từ bộ nhớ RAM (0ms, không chặn Event Loop Node.js khi đang phát nhạc).
+ * Tự động kích hoạt làm mới bất đồng bộ nếu RAM cache chưa khởi tạo.
+ */
+function getActiveTunnelUrl() {
+  if (process.env.TUNNEL_URL && isCleanTunnelUrl(process.env.TUNNEL_URL)) {
+    return process.env.TUNNEL_URL.trim().replace(/\/$/, '');
+  }
+  if (cachedTunnelUrl) {
+    return cachedTunnelUrl;
+  }
+
+  // Fallback siêu nhẹ lần đầu tiên đọc file active_tunnel.url nhỏ (<100 byte) và kích hoạt quét async
+  try {
+    const primaryFile = process.env.TUNNEL_URL_FILE || path.resolve(__dirname, '../../data/active_tunnel.url');
+    if (fs.existsSync(primaryFile)) {
+      const raw = fs.readFileSync(primaryFile, 'utf8').trim();
+      const match = raw.match(/https:\/\/[a-zA-Z0-9.-]+\.trycloudflare\.com/i)
+        || raw.match(/https?:\/\/[a-zA-Z0-9.-]+(?::\d+)?/i);
+      if (match && isCleanTunnelUrl(match[0])) {
+        cachedTunnelUrl = match[0].replace(/\/$/, '');
+      }
+    }
+  } catch (e) {}
+
+  refreshActiveTunnelUrlAsync().catch(() => {});
+  return cachedTunnelUrl;
 }
 
 /**
@@ -614,7 +680,7 @@ function getActiveTunnelUrl() {
  */
 async function checkTunnelUrlChange(client, adminId) {
   try {
-    const latestUrl = getActiveTunnelUrl();
+    const latestUrl = await refreshActiveTunnelUrlAsync();
     if (latestUrl && isCleanTunnelUrl(latestUrl)) {
       if (!currentKnownTunnelUrl) {
         currentKnownTunnelUrl = latestUrl;

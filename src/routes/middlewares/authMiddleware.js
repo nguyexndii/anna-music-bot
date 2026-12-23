@@ -147,13 +147,37 @@ const requireAuth = (req, res, next) => {
 };
 
 function createAuthMiddleware(client) {
+  // Cache TTL 60s cho việc force-fetch GuildMember khi không bật Intent GuildMembers (tránh role bị cũ & tránh spam Discord API)
+  const memberRefreshTimestamps = new Map();
+  const MEMBER_REFRESH_TTL_MS = 60 * 1000;
+
+  async function resolveFreshMember(guild, userId) {
+    if (!guild || !userId) return null;
+    const key = `${guild.id}:${userId}`;
+    const cached = guild.members.cache.get(userId);
+    const now = Date.now();
+    const lastFetched = memberRefreshTimestamps.get(key) || 0;
+
+    if (!cached || (now - lastFetched) >= MEMBER_REFRESH_TTL_MS) {
+      if (memberRefreshTimestamps.size > 500) {
+        for (const [k, ts] of memberRefreshTimestamps) {
+          if (now - ts >= MEMBER_REFRESH_TTL_MS) memberRefreshTimestamps.delete(k);
+        }
+      }
+      memberRefreshTimestamps.set(key, now);
+      const fetched = await guild.members.fetch({ user: userId, force: true }).catch(() => null);
+      if (fetched) return fetched;
+    }
+    return cached || null;
+  }
+
   // Helper kiểm tra quyền Admin của User trong máy chủ
   async function checkIsAdmin(guildId, userId) {
     if (!guildId || !userId) return false;
     const guild = client.guilds.cache.get(guildId);
     if (!guild) return false;
     try {
-      const member = guild.members.cache.get(userId) || await guild.members.fetch(userId).catch(() => null);
+      const member = await resolveFreshMember(guild, userId);
       if (!member) return false;
       return isStrictAdmin(member);
     } catch (e) {
@@ -168,7 +192,7 @@ function createAuthMiddleware(client) {
     if (!guild) return false;
     if (guild.ownerId === userId) return true;
     try {
-      const member = guild.members.cache.get(userId) || await guild.members.fetch(userId).catch(() => null);
+      const member = await resolveFreshMember(guild, userId);
       if (!member) return false;
       return (hasDJPermission && hasDJPermission(member)) || hasManagerPermission(member);
     } catch (e) {
@@ -283,8 +307,8 @@ function createAuthMiddleware(client) {
       });
     }
 
-    // Kiểm tra thực tế xem User có còn là thành viên của Discord Server hay không
-    const member = guild.members.cache.get(user.userId) || await guild.members.fetch(user.userId).catch(() => null);
+    // Kiểm tra thực tế xem User có còn là thành viên của Discord Server hay không (kèm làm mới role theo TTL 60s)
+    const member = await resolveFreshMember(guild, user.userId);
     if (!member && (!config.adminId || user.userId !== config.adminId)) {
       return res.status(403).json({
         success: false,
@@ -303,6 +327,7 @@ function createAuthMiddleware(client) {
     sanitizeDiscordText,
     sanitizeThumbnailUrl,
     isGuildAllowed,
+    resolveFreshMember,
     checkIsAdmin,
     checkIsManager,
     sendWebQueueNotification,

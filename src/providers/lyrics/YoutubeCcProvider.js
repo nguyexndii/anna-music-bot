@@ -1,3 +1,4 @@
+const os = require('os');
 const fs = require('fs');
 const path = require('path');
 const fetch = globalThis.fetch || require('node-fetch');
@@ -304,6 +305,9 @@ async function fetchOfficialSubtitlesViaYtdlp(url) {
       }
 
       const subProc = ytdlp.exec(url, infoOpts, { detached: process.platform !== 'win32' });
+      if (process.platform === 'linux' && subProc?.pid) {
+        try { os.setPriority(subProc.pid, 15); } catch (e) {}
+      }
       subProc.catch?.(() => {});
       registerProcess(subProc);
 
@@ -382,57 +386,41 @@ async function _executeFetchYtdlpInfo(url, norm) {
 
   let fallbackParsedInfo = null;
 
-  for (const clientCfg of innerTubeClients) {
-    try {
-      const contextClient = {
-        clientName: clientCfg.name,
-        clientVersion: clientCfg.version,
-        hl: 'vi',
-        gl: 'VN',
-        ...clientCfg.extra
-      };
-      const contextObj = {
-        client: contextClient,
-        ...(clientCfg.skipThirdParty ? {} : {
-          thirdParty: {
-            embedUrl: 'https://www.youtube.com/'
-          }
-        })
-      };
-
-      const res = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'User-Agent': clientCfg.ua,
-          'Cookie': cookieHeader
-        },
-        body: JSON.stringify({
-          videoId,
-          context: contextObj
-        }),
-        signal: AbortSignal.timeout(2500)
-      });
-
-      if (res.ok) {
-        const data = await res.json();
-        const parsed = buildParsedPlayerInfo(data);
-        const hasValidDetails = Boolean(data?.videoDetails?.videoId || parsed?.title || (parsed?.duration > 0));
-        if (parsed && hasValidDetails) {
-          if (parsed.hasCaptions) {
-            setCachedYtdlpInfo(url, parsed);
-            return parsed;
-          }
-          if (!fallbackParsedInfo) {
-            fallbackParsedInfo = parsed;
-          }
+  const fetchInnerTubeClient = async (clientCfg) => {
+    const contextClient = {
+      clientName: clientCfg.name,
+      clientVersion: clientCfg.version,
+      hl: 'vi',
+      gl: 'VN',
+      ...clientCfg.extra
+    };
+    const contextObj = {
+      client: contextClient,
+      ...(clientCfg.skipThirdParty ? {} : {
+        thirdParty: {
+          embedUrl: 'https://www.youtube.com/'
         }
-      }
-    } catch (clientErr) {}
-  }
+      })
+    };
 
-  // PHƯƠNG PHÁP 2: Tải Watch Page HTML
-  try {
+    const res = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': clientCfg.ua,
+        'Cookie': cookieHeader
+      },
+      body: JSON.stringify({ videoId, context: contextObj }),
+      signal: AbortSignal.timeout(2500)
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const parsed = buildParsedPlayerInfo(data);
+    const hasValidDetails = Boolean(data?.videoDetails?.videoId || parsed?.title || (parsed?.duration > 0));
+    return (parsed && hasValidDetails) ? parsed : null;
+  };
+
+  const fetchWatchPageHtml = async () => {
     const watchUrl = `https://www.youtube.com/watch?v=${videoId}&hl=vi&gl=VN&bpctr=9999999999&has_verified=1`;
     const res = await fetch(watchUrl, {
       headers: {
@@ -440,30 +428,53 @@ async function _executeFetchYtdlpInfo(url, norm) {
         'Accept-Language': 'vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7',
         'Cookie': cookieHeader
       },
-      signal: AbortSignal.timeout(3500)
+      signal: AbortSignal.timeout(3000)
     });
+    if (!res.ok) return null;
+    const html = await res.text();
+    const playerResponse =
+      extractJsonAssignedToVar(html, 'var ytInitialPlayerResponse =') ||
+      extractJsonAssignedToVar(html, 'ytInitialPlayerResponse =') ||
+      extractJsonAssignedToVar(html, 'window["ytInitialPlayerResponse"] =');
+    return buildParsedPlayerInfo(playerResponse);
+  };
 
-    if (res.ok) {
-      const html = await res.text();
-      const playerResponse =
-        extractJsonAssignedToVar(html, 'var ytInitialPlayerResponse =') ||
-        extractJsonAssignedToVar(html, 'ytInitialPlayerResponse =') ||
-        extractJsonAssignedToVar(html, 'window["ytInitialPlayerResponse"] =');
-
-      const parsed = buildParsedPlayerInfo(playerResponse);
-      if (parsed && parsed.hasCaptions) {
-        const finalInfo = fallbackParsedInfo ? {
-          ...fallbackParsedInfo,
-          ...parsed,
-          subtitles: { ...(fallbackParsedInfo.subtitles || {}), ...(parsed.subtitles || {}) },
-          automatic_captions: { ...(fallbackParsedInfo.automatic_captions || {}), ...(parsed.automatic_captions || {}) },
-          hasCaptions: true
-        } : parsed;
-        setCachedYtdlpInfo(url, finalInfo);
-        return finalInfo;
-      }
+  // PHƯƠNG PHÁP 1+2 (SONG SONG): Đua ANDROID_VR InnerTube với Watch Page HTML để lấy captionTracks trong ~300-600ms
+  try {
+    const raceWinner = await Promise.any([
+      fetchInnerTubeClient(innerTubeClients[0]).then(p => {
+        if (p && !fallbackParsedInfo) fallbackParsedInfo = p;
+        if (p?.hasCaptions) return p;
+        throw new Error('no_captions');
+      }),
+      fetchWatchPageHtml().then(p => {
+        if (p && !fallbackParsedInfo) fallbackParsedInfo = p;
+        if (p?.hasCaptions) return p;
+        throw new Error('no_captions');
+      })
+    ]);
+    if (raceWinner && raceWinner.hasCaptions) {
+      setCachedYtdlpInfo(url, raceWinner);
+      return raceWinner;
     }
-  } catch (watchErr) {}
+  } catch (raceErr) {}
+
+  // Dự phòng: Thử thêm IOS và WEB_REMIX song song nếu cả 2 nguồn chính chưa có captions
+  try {
+    const backupWinner = await Promise.any(
+      innerTubeClients.slice(1).map(cfg =>
+        fetchInnerTubeClient(cfg).then(p => {
+          if (p && !fallbackParsedInfo) fallbackParsedInfo = p;
+          if (p?.hasCaptions) return p;
+          throw new Error('no_captions');
+        })
+      )
+    );
+    if (backupWinner && backupWinner.hasCaptions) {
+      setCachedYtdlpInfo(url, backupWinner);
+      return backupWinner;
+    }
+  } catch (backupErr) {}
 
   // PHƯƠNG PHÁP 3: Fallback yt-dlp
   try {
@@ -572,14 +583,32 @@ function getRankedSubtitleTracks(subsMap, context = {}, appleMeta = null, allowA
     const isViLang = langCode === 'vi' || langCode.startsWith('vi-') || langCode.startsWith('vi_') || kLow === 'vi' || kLow.startsWith('vi-') || kLow.startsWith('vi_');
     const isViName = /tiếng việt|vietnamese|việt|viet|vietsub/i.test(nameLow);
 
-    // Language Guard ASR 0ms: Nếu YouTube ASR đã nhận diện ngôn ngữ giọng hát thật
-    if (context.youtubeAsrLang) {
+    // Bảo vệ phụ đề Tiếng Việt chính thức (kind !== 'asr'): Khi đã xác định rõ là nhạc Việt (isVN),
+    // không để YouTube ASR gắn nhầm 'en' loại bỏ phụ đề tiếng Việt chính chủ của tác giả.
+    if (isVN) {
+      if (isViLang && !isAsr) {
+        score += 150;
+      } else if (isViLang) {
+        score += 100;
+      } else if (isViName && !isAsr) {
+        score += 120;
+      } else if (isViName) {
+        score += 85;
+      } else if (kLow.startsWith('und')) {
+        score += 45;
+      } else if (!isAsr && (kLow.startsWith('en') || langCode.startsWith('en'))) {
+        score += 15;
+      } else {
+        score -= 150;
+      }
+    } else if (context.youtubeAsrLang) {
+      // Language Guard ASR 0ms: Dùng khi không phải nhạc Việt để phân biệt vocal gốc (vd K-Pop hát tiếng Anh)
       const asr = context.youtubeAsrLang;
       if (asr === 'en') {
         if (isViLang || isViName) score -= 999;
         else if (kLow.startsWith('en') || langCode.startsWith('en')) score += 160;
         else if (kLow.startsWith('und')) score += 30;
-        else score -= 100; // Phạt bản dịch ko, ja, zh khi vocal thật là tiếng Anh
+        else score -= 100;
       } else if (asr === 'ko') {
         if (isViLang || isViName) score -= 999;
         else if (kLow.startsWith('ko') || langCode.startsWith('ko')) score += 160;
@@ -599,22 +628,6 @@ function getRankedSubtitleTracks(subsMap, context = {}, appleMeta = null, allowA
         else if (kLow.startsWith('zh') || langCode.startsWith('zh')) score += 160;
         else if (kLow.startsWith('en') || langCode.startsWith('en')) score += 40;
         else score -= 60;
-      }
-    } else if (isVN) {
-      if (isViLang && !isAsr) {
-        score += 150;
-      } else if (isViLang) {
-        score += 100;
-      } else if (isViName && !isAsr) {
-        score += 120;
-      } else if (isViName) {
-        score += 85;
-      } else if (kLow.startsWith('und')) {
-        score += 45;
-      } else if (!isAsr && (kLow.startsWith('en') || langCode.startsWith('en'))) {
-        score += 15;
-      } else {
-        score -= 150;
       }
     } else if (isKR) {
       if (isViLang || isViName) score -= 999;
@@ -1004,8 +1017,16 @@ async function fetchYouTubeSubtitles(url, rawTitle = '', artist = '', trackKey =
       if (syncedLyrics.length < minLines) return null;
       const sampleText = plainLines.slice(0, 25).join(' ');
 
-      // 1. Language Guard ASR 0ms: Nếu YouTube ASR xác định rõ ngôn ngữ vocal thật của video
-      if (asrVocalLang === 'en') {
+      // 1. Bảo vệ nhạc Việt (isVN): đặt trước ASR 'en' để không hủy phụ đề Tiếng Việt chính chủ khi YouTube gắn nhầm a.en
+      if (isVN) {
+        const hasVnAccents = VIETNAMESE_REGEX.test(sampleText);
+        if (!hasVnAccents) {
+          const englishStopWords = /\b(the|and|you|that|with|have|this|from|they|will|would|there|their|what|about|which|when|make|like|time|just|know|take|people|into|year|your|good|some|could|them|other|than|then|now|look|only|come|over|think|also|back|after|use|two|how|our|work|first|well|way|even|new|want|because|any|these|give|day|most|us)\b/gi;
+          const engMatches = sampleText.match(englishStopWords) || [];
+          const hasVnSyllables = typeof hasVietnameseSyllablePattern === 'function' && hasVietnameseSyllablePattern(sampleText);
+          if (engMatches.length >= 6 && !hasVnSyllables) return null;
+        }
+      } else if (asrVocalLang === 'en') {
         if (VIETNAMESE_REGEX.test(sampleText)) return null;
         if (/[\u3040-\u309F\u30A0-\u30FF\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F\u4E00-\u9FFF]/.test(sampleText)) {
           return null; // Giọng hát là tiếng Anh, loại bỏ phụ đề dịch sang tiếng Hàn/Nhật/Trung
@@ -1016,14 +1037,6 @@ async function fetchYouTubeSubtitles(url, rawTitle = '', artist = '', trackKey =
         const hasVnAccents = VIETNAMESE_REGEX.test(sampleText);
         const hasVnSyllables = typeof hasVietnameseSyllablePattern === 'function' && hasVietnameseSyllablePattern(sampleText);
         if (!hasVnAccents && !hasVnSyllables) return null;
-      } else if (isVN) {
-        const hasVnAccents = VIETNAMESE_REGEX.test(sampleText);
-        if (!hasVnAccents) {
-          const englishStopWords = /\b(the|and|you|that|with|have|this|from|they|will|would|there|their|what|about|which|when|make|like|time|just|know|take|people|into|year|your|good|some|could|them|other|than|then|now|look|only|come|over|think|also|back|after|use|two|how|our|work|first|well|way|even|new|want|because|any|these|give|day|most|us)\b/gi;
-          const engMatches = sampleText.match(englishStopWords) || [];
-          const hasVnSyllables = typeof hasVietnameseSyllablePattern === 'function' && hasVietnameseSyllablePattern(sampleText);
-          if (engMatches.length >= 6 && !hasVnSyllables) return null;
-        }
       } else {
         if (VIETNAMESE_REGEX.test(sampleText)) return null;
 

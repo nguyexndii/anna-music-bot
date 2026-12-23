@@ -218,6 +218,7 @@ class DiscordCardRenderer {
 
     this.queue.cachedSyncedLyrics = activeSyncedLyrics;
     this.queue.hasSyncedLyrics = true;
+    this.queue.currentLyricSource = lyricsData.source || null;
     this.queue.autoLyricOffsetMs = Number(activeAutoOffsetMs || 0);
     this.queue.userLyricOffsetMs = Number(lyricsData.userSavedOffsetMs || 0);
     this.queue.currentLyricOffsetMs = this.queue.userLyricOffsetMs + this.queue.autoLyricOffsetMs;
@@ -227,14 +228,14 @@ class DiscordCardRenderer {
     return true;
   }
 
-  async attachLateLyrics(song, lyricsData) {
+  async attachLateLyrics(song, lyricsData, isUpgrade = false) {
     if (this.queue.isDestroyed || this.queue.isStopped || this.queue.currentSong !== song) return;
-    if (this.queue.hasSyncedLyrics) return;
+    if (this.queue.hasSyncedLyrics && !(isUpgrade && lyricsData?.source === 'youtube_cc' && this.queue.currentLyricSource !== 'youtube_cc')) return;
 
     const applied = this._applySyncedLyrics(song, lyricsData);
     if (!applied) return;
 
-    console.log(`[Live Lyrics Hot-Attach] Đã nạp nóng thành công ${lyricsData.syncedLyrics?.length} câu lời (nguồn: ${lyricsData.source}) cho "${song.title}"`);
+    console.log(`[Live Lyrics ${isUpgrade ? 'Hot-Upgrade' : 'Hot-Attach'}] Đã nạp nóng thành công ${lyricsData.syncedLyrics?.length} câu lời (nguồn: ${lyricsData.source}) cho "${song.title}"`);
     this.scheduleNextLyricUpdate(song);
 
     if (this.queue.nowPlayingMessage) {
@@ -448,7 +449,6 @@ class DiscordCardRenderer {
   }
 
   refreshNowPlayingCard() {
-    if (this.queue.hasSyncedLyrics) return;
     if (this.queue._refreshCardTimer) clearTimeout(this.queue._refreshCardTimer);
     this.queue._refreshCardTimer = setTimeout(async () => {
       try {
@@ -456,7 +456,9 @@ class DiscordCardRenderer {
         const isV2 = this.queue.nowPlayingMessage.components?.[0]?.type === 17 || this.queue.nowPlayingMessage.flags?.has?.(32768);
         if (isV2) {
           const cardPayload = createNowPlayingCard(this.queue.currentSong, this.queue);
-          await this.queue.nowPlayingMessage.edit(cardPayload).catch(editErr => {
+          await this.queue.nowPlayingMessage.edit(cardPayload).then(() => {
+            this.queue._lastLyricsEditTime = Date.now();
+          }).catch(editErr => {
             if (editErr?.code === 10008) {
               this._handleUnknownMessage(this.queue.currentSong);
             }

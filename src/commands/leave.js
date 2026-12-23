@@ -1,9 +1,8 @@
 const { SlashCommandBuilder } = require('discord.js');
 const musicManager = require('../structures/MusicManager');
 const settingsManager = require('../structures/SettingsManager');
-const { hasMusicPermission } = require('../utils/permissionHelper');
+const { hasMusicPermission, isStrictAdmin } = require('../utils/permissionHelper');
 const { createContext } = require('../utils/commandHelper');
-const { EMOJI_TAG } = require('../utils/embed');
 const { t } = require('../utils/i18n');
 
 module.exports = {
@@ -20,14 +19,12 @@ module.exports = {
     const ctx = createContext(source, args);
     const guildSettings = settingsManager.get(ctx.guild.id);
     const queue = musicManager.get(ctx.guild.id);
-    const isAdmin = ctx.member.permissions.has('Administrator') || 
-                    ctx.member.permissions.has('ManageGuild') || 
-                    ctx.guild.ownerId === ctx.user.id;
+    const isAdmin = isStrictAdmin(ctx.member);
 
     // BẢO VỆ CHẾ ĐỘ 24/7
     const is247 = queue ? queue.mode247 : Boolean(guildSettings.mode247);
     if (is247 && !isAdmin) {
-      return ctx.reply(`${EMOJI_TAG.warning} ${t(ctx.guild.id, 'common.admin_only_247')}`);
+      return ctx.reply(t(ctx.guild.id, 'common.admin_only_247'));
     }
 
     if (!hasMusicPermission(ctx.member)) {

@@ -3,18 +3,18 @@ const settingsManager = require('../structures/SettingsManager');
 const dictionaries = {
   vi: {
     common: {
-      no_permission: '❌ Bạn không có quyền sử dụng lệnh này! Lệnh chỉ dành cho **Quản trị viên máy chủ**.',
-      dj_only: '🎧 Chế độ DJ đang bật! Bạn cần có vai trò {role} để thực hiện thao tác này.',
-      no_voice: '🔇 Bạn cần ở trong một kênh Voice để nghe nhạc!',
-      different_voice: '⚠️ Bạn phải ở cùng kênh Voice [**{channel}**] với bot để thực hiện lệnh!',
-      voice_locked: '🔒 Máy chủ đã khóa kênh Voice! Vui lòng vào kênh <#{channelId}> để nghe nhạc.',
-      text_locked: '💬 Vui lòng sử dụng các lệnh âm nhạc trong kênh <#{channelId}>!',
-      admin_only_247: '⚠️ Bot đang phát nhạc chế độ Lofi 24/7! Chỉ Quản trị viên (Admin) mới có quyền dừng hoặc mời bot rời phòng.',
-      no_queue: 'Bot hiện không phát nhạc trong máy chủ này!',
-      no_song_playing: 'Không có bài hát nào đang phát!',
-      track_not_found: 'Không tìm thấy bài hát hoặc Playlist phù hợp với từ khóa này!',
-      invalid_url: 'Đường dẫn liên kết không được hỗ trợ hoặc không an toàn!',
-      command_error: 'Đã xảy ra lỗi khi thực thi lệnh này!'
+      no_permission: 'Chỉ **Quản trị viên** mới dùng được lệnh này.',
+      dj_only: 'Cần vai trò {role} để thao tác (chế độ DJ đang bật).',
+      no_voice: 'Hãy vào một kênh Voice để nghe nhạc.',
+      different_voice: 'Hãy vào kênh **{channel}** cùng bot để dùng lệnh.',
+      voice_locked: 'Máy chủ đã khóa Voice — hãy vào <#{channelId}> để nghe nhạc.',
+      text_locked: 'Hãy dùng lệnh âm nhạc trong kênh <#{channelId}>.',
+      admin_only_247: 'Đang bật 24/7 — chỉ Quản trị viên mới được dừng hoặc mời bot rời phòng.',
+      no_queue: 'Bot hiện không phát nhạc trong máy chủ này.',
+      no_song_playing: 'Không có bài hát nào đang phát.',
+      track_not_found: 'Không tìm thấy bài hát hoặc Playlist phù hợp.',
+      invalid_url: 'Liên kết không được hỗ trợ hoặc không an toàn.',
+      command_error: 'Đã xảy ra lỗi khi thực thi lệnh này.'
     },
     player: {
       now_playing: 'Đang Phát Nhạc',
@@ -44,7 +44,7 @@ const dictionaries = {
       seek_success: '⏩ Đã tua đến: **{time}**',
       seek_invalid: '⚠️ Thời gian tua không hợp lệ! Vui lòng nhập số giây hoặc định dạng mm:ss.',
       radio_247_playing: '♾️ Bot đang phát Đài Radio Lofi 24/7 tự động.',
-      radio_cannot_control: '♾️ Bot đang phát Đài Radio Lofi 24/7 tự động. Bạn không thể dừng/tua/bỏ qua đài Radio, hãy dùng lệnh `/play <tên bài>` để phát nhạc của bạn nhé!',
+      radio_cannot_control: 'Đang phát Lofi 24/7. Dùng `/play <tên bài>` để phát nhạc của bạn.',
       empty_room_pause: '⏸️ Không có người nghe trong phòng, bot tạm dừng phát để tiết kiệm tài nguyên.',
       empty_room_resume: '▶️ Đã có người vào phòng, bot tiếp tục phát nhạc!'
     },
@@ -79,7 +79,7 @@ const dictionaries = {
       force_dj: '⏭️ DJ đã bỏ qua bài hát: **{title}**',
       force_requester: '⏭️ Người yêu cầu đã bỏ qua bài hát của mình: **{title}**',
       force_single: '⏭️ Đã bỏ qua bài hát: **{title}**',
-      vote_progress: '🗳️ {user} đã bỏ phiếu bỏ qua ({current}/{required} phiếu). Cần thêm {needed} phiếu nữa!',
+      vote_progress: '**{user}** đã vote qua bài (`{current}/{required}`, cần thêm {needed}).',
       vote_retracted: '🗳️ {user} đã hủy bỏ phiếu ({current}/{required} phiếu).',
       vote_passed: '⏭️ Đã đủ phiếu bầu ({current}/{required})! Đang bỏ qua bài hát: **{title}**'
     },
@@ -95,8 +95,8 @@ const dictionaries = {
     commands: {
       autoplay_enabled: '📻 Tự động phát tiếp (Autoplay): **Đã bật**',
       autoplay_disabled: '📻 Tự động phát tiếp (Autoplay): **Đã tắt**',
-      mode247_enabled: '♾️ Chế độ 24/7: **Đã bật** (Bot sẽ duy trì kết nối và phát nhạc nền khi rảnh)',
-      mode247_disabled: '♾️ Chế độ 24/7: **Đã tắt**',
+      mode247_enabled: 'Đã **bật** chế độ 24/7 (tự phát Lofi khi rảnh).',
+      mode247_disabled: 'Đã **tắt** chế độ 24/7.',
       join_success: '👋 Đã tham gia kênh Voice: <#{channelId}>',
       leave_success: '👋 Đã ngắt kết nối khỏi phòng Voice!',
       favorite_added: '❤️ Đã thêm **{title}** vào danh sách yêu thích!',

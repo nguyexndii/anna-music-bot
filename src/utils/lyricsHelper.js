@@ -176,6 +176,13 @@ async function getPersistentLyricCache(songFingerprint, lookupKeys = []) {
     const mongoose = require('mongoose');
     if (!mongoose.connection || mongoose.connection.readyState !== 1) return null;
 
+    // Ưu tiên khớp chính xác theo YouTube videoId trước (tránh lấy nhầm autoOffsetMs của bản Audio/MV khác)
+    const ytKey = Array.isArray(lookupKeys) ? lookupKeys.find(k => typeof k === 'string' && k.startsWith('yt:')) : null;
+    if (ytKey) {
+      const exactYtDoc = await LyricCache.findOne({ lookupKeys: ytKey }).sort({ qualityScore: -1 }).lean();
+      if (exactYtDoc) return exactYtDoc;
+    }
+
     let doc = await LyricCache.findOne({ songFingerprint }).lean();
     if (!doc && Array.isArray(lookupKeys) && lookupKeys.length > 0) {
       doc = await LyricCache.findOne({ lookupKeys: { $in: lookupKeys } }).sort({ qualityScore: -1 }).lean();
@@ -458,7 +465,19 @@ async function _executeFetchLyrics(rawTitle, artist, durationMs, targetUrl, norm
   // GIAI ĐOẠN 0B: Tra cứu MongoDB Persistent Cache (5ms, trước khi gọi iTunes/yt-dlp)
   const persistentDoc = await getPersistentLyricCache(songFingerprint, lookupKeys);
   if (persistentDoc) {
-    if (persistentDoc.type === 'synced' && persistentDoc.qualityScore >= 80 && !isGarbageLyrics(persistentDoc.lyrics)) {
+    const exactYtKey = rawVideoId ? `yt:${rawVideoId}` : null;
+    const isExactVideoMatch = Boolean(exactYtKey && Array.isArray(persistentDoc.lookupKeys) && persistentDoc.lookupKeys.includes(exactYtKey));
+    const shouldPreferFreshYtCc = Boolean(isYouTube && rawVideoId && !isExactVideoMatch && quickLayers[0] === 'youtube_cc' && persistentDoc.source !== 'youtube_cc');
+
+    if (!shouldPreferFreshYtCc && persistentDoc.type === 'synced' && persistentDoc.qualityScore >= 80 && !isGarbageLyrics(persistentDoc.lyrics)) {
+      let resolvedAutoOffsetMs = isExactVideoMatch ? (persistentDoc.autoOffsetMs || 0) : 0;
+      if (isYouTube && normalizedUrl && !isExactVideoMatch && persistentDoc.source !== 'youtube_cc') {
+        try {
+          resolvedAutoOffsetMs = await detectYouTubeIntroOffset(normalizedUrl, persistentDoc.syncedLyrics, targetDurationSec, Number(persistentDoc.durationSec || 0));
+        } catch (e) {
+          resolvedAutoOffsetMs = 0;
+        }
+      }
       const res = {
         title: persistentDoc.title || rawTitle,
         artist: persistentDoc.artist || artist,
@@ -467,7 +486,7 @@ async function _executeFetchLyrics(rawTitle, artist, durationMs, targetUrl, norm
         duration: persistentDoc.durationSec,
         trackKey,
         songFingerprint: persistentDoc.songFingerprint || songFingerprint,
-        autoOffsetMs: persistentDoc.autoOffsetMs || 0,
+        autoOffsetMs: resolvedAutoOffsetMs,
         isRemixOrDurationMismatch: Boolean(persistentDoc.isRemixOrDurationMismatch),
         userSavedOffsetMs: (userSavedOffsetMs !== undefined && userSavedOffsetMs !== null) ? userSavedOffsetMs : 0,
         source: persistentDoc.source || 'lrclib',
@@ -478,7 +497,7 @@ async function _executeFetchLyrics(rawTitle, artist, durationMs, targetUrl, norm
       return res;
     }
 
-    if (persistentDoc.type === 'plain' || persistentDoc.qualityScore < 70) {
+    if (!shouldPreferFreshYtCc && (persistentDoc.type === 'plain' || persistentDoc.qualityScore < 70)) {
       const plainRes = {
         title: persistentDoc.title || rawTitle,
         artist: persistentDoc.artist || artist,
@@ -543,10 +562,10 @@ async function _executeFetchLyrics(rawTitle, artist, durationMs, targetUrl, norm
     } catch (e) {}
   }
 
-  // GIAI ĐOẠN 1: PARALLEL WATERFALL QUALITY LADDER (Ngắt mạch sớm < 400ms & Grace Window 800ms)
+  // GIAI ĐOẠN 1: PARALLEL WATERFALL QUALITY LADDER (Ngắt mạch sớm & Grace Window ưu tiên YouTube CC)
   const winner = await executeParallelWaterfallSearch({
     rawTitle, artist, targetDurationSec, targetUrl, normalizedUrl, cacheKey, trackKey, userSavedOffsetMs,
-    activeLayers, appleMeta, isYouTube, requireSyncedOnly: false
+    activeLayers, appleMeta, isYouTube, requireSyncedOnly: false, songFingerprint, lookupKeys
   });
 
   if (winner) {
@@ -597,7 +616,9 @@ async function executeParallelWaterfallSearch({
   activeLayers,
   appleMeta,
   isYouTube,
-  requireSyncedOnly = false
+  requireSyncedOnly = false,
+  songFingerprint = null,
+  lookupKeys = []
 }) {
   const candidates = [];
   let plainFallback = null;
@@ -637,14 +658,15 @@ async function executeParallelWaterfallSearch({
         }
 
         // Nếu nguồn thấp hơn về trước, không được ngắt mạch làm hỏng nguồn ưu tiên cao hơn (như youtube_cc)
-        // Mở Grace Window 600ms chờ nguồn ưu tiên cao hơn về đích
+        // Khi youtube_cc xếp ưu tiên #1 trên video YouTube, mở Grace Window 2400ms để chờ YouTube CC về đích
+        const waitMs = (activeLayers[0] === 'youtube_cc' && isYouTube) ? 2400 : 600;
         if (!graceTimer) {
           graceTimer = setTimeout(() => {
             if (!isResolved) {
               const winner = pickBestLyricsCandidate(candidates) || plainFallback;
               if (winner) safeResolve(winner);
             }
-          }, 600);
+          }, waitMs);
         }
       }
       return false;
@@ -680,6 +702,23 @@ async function executeParallelWaterfallSearch({
             const quality = evaluateLyricsQuality(ytSubResult.syncedLyrics);
             const cand = { source: 'youtube_cc', priority: getLayerPriority('youtube_cc'), result: ytSubResult, quality };
             candidates.push(cand);
+            if (isResolved && cand.priority === 0 && !quality.hasAbnormalGap) {
+              // YouTube CC về đích muộn sau khi đã trả tạm LRCLIB -> ghi đè nâng cấp RAM + MongoDB + bắn event
+              ytSubResult.qualityScore = 95;
+              if (songFingerprint) ytSubResult.songFingerprint = songFingerprint;
+              setCachedLyrics(cacheKey, ytSubResult);
+              if (songFingerprint) {
+                savePersistentLyricCache(ytSubResult, songFingerprint, lookupKeys).catch(() => {});
+              }
+              lyricsEvents.emit('lyricsFound', {
+                url: normalizedUrl || targetUrl,
+                cacheKey,
+                trackKey,
+                lyricsData: ytSubResult,
+                isUpgrade: true
+              });
+              return;
+            }
             if (checkShortCircuit(cand)) return;
           }
         } catch (e) {}
@@ -728,7 +767,7 @@ async function executeParallelWaterfallSearch({
         try {
           const fbRes = await fetchLyricsFallback(rawTitle, artist, targetDurationSec * 1000);
           const fbText = fbRes?.lyrics || (Array.isArray(fbRes?.syncedLyrics) ? fbRes.syncedLyrics.map(l => l.text).join('\n') : '');
-          if (fbRes && fbText && !isLyricLanguageConsistent(fbText, rawTitle, artist, appleMeta)) {
+          if (fbRes && fbText && !isLyricLanguageConsistent(rawTitle, artist, fbText)) {
             return;
           }
           if (fbRes?.syncedLyrics) {

@@ -93,7 +93,7 @@ module.exports = {
         const expiredMsg = isEn
           ? '❌ This link has expired from the suggestion list. Please paste the URL again to play!'
           : '❌ Liên kết này đã hết hạn từ danh sách gợi ý. Vui lòng dán lại URL để phát!';
-        return ctx.reply({ content: expiredMsg, ephemeral: true });
+        return ctx.reply({ content: expiredMsg, flags: 64 });
       }
 
       query = resolvedUrl;

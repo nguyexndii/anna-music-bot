@@ -304,10 +304,8 @@ class UserPlaylistManager {
       }
 
       // Cập nhật lại thumbnail nếu bài đầu tiên bị xóa
-      if (pl.songs.length > 0) {
-        pl.thumbnail = pl.songs[0].thumbnail || null;
-      } else {
-        pl.thumbnail = null;
+      if (!pl.customThumbnail) {
+        pl.thumbnail = pl.songs.length > 0 ? (pl.songs[0].thumbnail || null) : null;
       }
       pl.updatedAt = new Date();
 
@@ -328,10 +326,8 @@ class UserPlaylistManager {
         pl.songs = pl.songs.filter(s => s.url !== idStr && s.title !== idStr);
       }
 
-      if (pl.songs.length > 0) {
-        pl.thumbnail = pl.songs[0].thumbnail || null;
-      } else {
-        pl.thumbnail = null;
+      if (!pl.customThumbnail) {
+        pl.thumbnail = pl.songs.length > 0 ? (pl.songs[0].thumbnail || null) : null;
       }
       pl.updatedAt = new Date();
 

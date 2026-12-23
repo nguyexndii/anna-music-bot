@@ -53,8 +53,8 @@ function registerWebSession({ guildId, userId, interaction, replyMsg, pin, token
               {
                 type: 10,
                 content: prevSession.isEn
-                  ? `### ${EMOJI_TAG.warning} Web Player PIN Invalidated\n${EMOJI_TAG.warning} **This PIN and link have been invalidated** because you requested a new one.\n\nPlease use the latest PIN and link message!`
-                  : `### ${EMOJI_TAG.warning} Mã PIN Web Player Đã Bị Vô Hiệu Hóa\n${EMOJI_TAG.warning} **Mã PIN này đã bị vô hiệu hóa** do bạn vừa yêu cầu cấp mã mới.\n\nVui lòng sử dụng mã PIN và liên kết trong tin nhắn mới nhất!`
+                  ? `### ${EMOJI_TAG.warning} PIN Invalidated\nOld PIN canceled — please use the latest message.`
+                  : `### ${EMOJI_TAG.warning} Mã PIN Đã Hủy\nMã PIN cũ đã hủy — hãy dùng mã ở tin nhắn mới nhất.`
               }
             ],
             accessory: client ? {
@@ -96,8 +96,8 @@ function registerWebSession({ guildId, userId, interaction, replyMsg, pin, token
                 {
                   type: 10,
                   content: isEn
-                    ? `### ${EMOJI_TAG.warning} Web Player PIN Expired\n${EMOJI_TAG.warning} **This PIN and link have expired (2 minutes).** Please type \`/web\` or click the button to generate a new one.`
-                    : `### ${EMOJI_TAG.warning} Mã PIN Web Player Đã Hết Hạn\n${EMOJI_TAG.warning} **Mã PIN và liên kết này đã hết hạn hiệu lực (2 phút).** Vui lòng gõ \`/web\` hoặc bấm nút để lấy mã mới.`
+                    ? `### ${EMOJI_TAG.warning} PIN Expired\nPIN expired (2 minutes). Type \`/web\` for a new one.`
+                    : `### ${EMOJI_TAG.warning} Mã PIN Hết Hạn\nMã PIN đã hết hạn (2 phút). Gõ \`/web\` để lấy mã mới.`
                 }
               ],
               accessory: client ? {
