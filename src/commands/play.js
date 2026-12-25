@@ -9,7 +9,7 @@ const playlistHistoryManager = require('../structures/PlaylistHistoryManager');
 const { t } = require('../utils/i18n');
 const config = require('../config');
 
-const activePlaylistLoads = new Set();
+const { activePlaylistLoads } = require('../routes/routeState');
 
 function isLikelyPlaylistQuery(queryStr) {
   if (!queryStr || typeof queryStr !== 'string') return false;

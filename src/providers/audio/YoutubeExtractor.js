@@ -1057,11 +1057,11 @@ async function createSoundCloudFailoverStream(trackItem, cleanTitle, trackTitle,
 /**
  * Lấy danh sách YouTube Radio Mix (RD<videoId>) siêu nhẹ qua InnerTube HTTP API
  */
-async function fetchInnerTubeMix(videoId) {
+async function fetchInnerTubeMix(videoId, customPlaylistId = null) {
   if (!videoId || typeof videoId !== 'string') return null;
   const body = {
     videoId: videoId,
-    playlistId: 'RD' + videoId,
+    playlistId: customPlaylistId || ('RD' + videoId),
     context: {
       client: {
         clientName: 'WEB',

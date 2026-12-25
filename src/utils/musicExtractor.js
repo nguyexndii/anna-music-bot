@@ -299,26 +299,99 @@ async function searchTrack(query, targetDurationSec = 0) {
       return null;
     }
 
-    // 3. Xử lý Playlist YouTube (Giới hạn tối đa 100 bài)
-    if (query.includes('youtube.com/playlist') || (query.includes('youtube.com/watch') && query.includes('list='))) {
+    // 3. Xử lý Playlist YouTube (hỗ trợ cả youtube.com/playlist, youtube.com/watch?...list=, và youtu.be/<id>?list=)
+    let ytPlaylistInfo = null;
+    if (/^https?:\/\//i.test(query)) {
       try {
+        const parsedYt = new URL(query);
+        const host = parsedYt.hostname.toLowerCase();
+        const isYtHost = host === 'youtu.be' || host === 'youtube.com' || host.endsWith('.youtube.com');
+        const listId = parsedYt.searchParams.get('list');
+        if (isYtHost && (parsedYt.pathname.startsWith('/playlist') || (listId && listId.trim().length > 0))) {
+          let videoId = parsedYt.searchParams.get('v') || null;
+          if (!videoId && host === 'youtu.be') {
+            const seg = parsedYt.pathname.replace(/^\/+/, '').split('/')[0];
+            if (seg && /^[\w-]{11}$/.test(seg)) videoId = seg;
+          }
+          const cleanListId = (listId || '').trim();
+          const normalizedPlaylistUrl = (host === 'youtu.be' && videoId && cleanListId)
+            ? `https://www.youtube.com/watch?v=${videoId}&list=${encodeURIComponent(cleanListId)}`
+            : query;
+          ytPlaylistInfo = {
+            listId: cleanListId,
+            videoId,
+            isRadioMix: /^RD/i.test(cleanListId),
+            isPurePlaylist: parsedYt.pathname.startsWith('/playlist'),
+            url: normalizedPlaylistUrl
+          };
+        }
+      } catch (e) {}
+    }
+
+    if (ytPlaylistInfo) {
+      try {
+        // 3A. Fast-path cho YouTube Radio Mix (list=RD...): gọi InnerTube HTTP API (~400ms, không cần spawn yt-dlp)
+        if (ytPlaylistInfo.isRadioMix && ytPlaylistInfo.videoId) {
+          try {
+            const mixEntries = await fetchInnerTubeMix(ytPlaylistInfo.videoId, ytPlaylistInfo.listId);
+            if (Array.isArray(mixEntries) && mixEntries.length > 0) {
+              const limitedMix = mixEntries.slice(0, 50);
+              const firstThumb = resolveBestThumbnail(limitedMix[0]);
+              return limitedMix.map((e) => {
+                const trackUrl = e.url || (e.id ? `https://www.youtube.com/watch?v=${e.id}` : null);
+                const safeTitle = (e.title || '').trim();
+                const dur = e.duration ? (typeof e.duration === 'string' ? e.duration : `${Math.floor(e.duration / 60)}:${String(Math.floor(e.duration % 60)).padStart(2, '0')}`) : '3:30';
+                return {
+                  title: safeTitle,
+                  artist: e.artist || e.channel || 'YouTube',
+                  url: trackUrl,
+                  searchQuery: safeTitle,
+                  duration: dur,
+                  thumbnail: resolveBestThumbnail(e),
+                  isLive: false,
+                  playlistTitle: 'YouTube Mix',
+                  playlistThumbnail: firstThumb || DEFAULT_FALLBACK_THUMB
+                };
+              }).filter(t => t.url && t.title && !['[private video]', '[deleted video]'].includes(t.title.toLowerCase()));
+            }
+          } catch (mixErr) {
+            console.warn('[YouTube Mix InnerTube fallback to yt-dlp]:', mixErr.message);
+          }
+        }
+
+        // 3B. Playlist YouTube thường (tối đa 100 bài) hoặc fallback cho Mix (tối đa 50 bài), có timeout cứng 25s
+        const maxTracks = ytPlaylistInfo.isRadioMix ? 50 : 100;
         const plOpts = {
           dumpSingleJson: true,
           flatPlaylist: true,
-          playlistEnd: 100,
+          playlistEnd: maxTracks,
           yesPlaylist: true,
           noWarnings: true,
+          noCheckCertificates: true,
+          socketTimeout: 8,
+          retries: 1,
           httpChunkSize: '10M',
           bufferSize: '64K'
         };
         const cFile = getCookiesFile();
         if (cFile) plOpts.cookies = cFile;
-        const res = await ytdlp(query, plOpts);
+
+        let res = null;
+        try {
+          res = await ytdlp(ytPlaylistInfo.url, plOpts, { timeout: 25000, killSignal: 'SIGKILL' });
+        } catch (cookieErr) {
+          if (plOpts.cookies && !cookieErr?.timedOut && !cookieErr?.killed) {
+            delete plOpts.cookies;
+            res = await ytdlp(ytPlaylistInfo.url, plOpts, { timeout: 25000, killSignal: 'SIGKILL' });
+          } else {
+            throw cookieErr;
+          }
+        }
 
         if (res && res.entries && res.entries.length > 0) {
-          const playlistTitle = res.title || 'YouTube Playlist';
+          const playlistTitle = res.title || (ytPlaylistInfo.isRadioMix ? 'YouTube Mix' : 'YouTube Playlist');
           const playlistThumb = resolveBestThumbnail(res);
-          const limited = res.entries.slice(0, 100);
+          const limited = res.entries.slice(0, maxTracks);
           return limited.map((e) => {
             const trackUrl = e.url || (e.id ? `https://www.youtube.com/watch?v=${e.id}` : null);
             const safeTitle = (e.title || e.name || '').trim();
@@ -337,6 +410,10 @@ async function searchTrack(query, targetDurationSec = 0) {
         }
       } catch (ytErr) {
         console.warn('[YouTube Playlist extraction error]:', ytErr.message);
+      }
+      // Nếu là link thuần /playlist mà không trích xuất được -> dừng ngay, không rơi xuống Step 5 Direct Stream
+      if (ytPlaylistInfo.isPurePlaylist) {
+        return null;
       }
     }
 
@@ -425,7 +502,7 @@ async function searchTrack(query, targetDurationSec = 0) {
     // 5. Xử lý đường dẫn Direct HTTP/HTTPS (File audio hoặc Livestream)
     if (query.startsWith('http://') || query.startsWith('https://')) {
       const ytMatch = query.match(/(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?v=|watch\?.+&v=))([\w-]{11})/);
-      if (ytMatch && ytMatch[1] && !query.includes('list=')) {
+      if (ytMatch && ytMatch[1]) {
         const videoId = ytMatch[1];
         const videoUrl = `https://www.youtube.com/watch?v=${videoId}`;
         const defaultThumb = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
@@ -576,10 +653,15 @@ async function searchTrack(query, targetDurationSec = 0) {
       try {
         const infoOpts = {
           dumpSingleJson: true,
+          noPlaylist: true,
           noWarnings: true,
+          noCheckCertificates: true,
           callHome: false,
           preferFreeFormats: true,
           youtubeSkipDashManifest: true,
+          socketTimeout: 8,
+          retries: 1,
+          jsRuntimes: `node:${process.execPath}`,
           httpChunkSize: '10M',
           bufferSize: '64K'
         };
@@ -587,11 +669,11 @@ async function searchTrack(query, targetDurationSec = 0) {
         if (cFile) infoOpts.cookies = cFile;
         let info = null;
         try {
-          info = await ytdlp(query, infoOpts);
+          info = await ytdlp(query, infoOpts, { timeout: 20000, killSignal: 'SIGKILL' });
         } catch (initialErr) {
-          if (infoOpts.cookies) {
+          if (infoOpts.cookies && !initialErr?.timedOut && !initialErr?.killed) {
             delete infoOpts.cookies;
-            info = await ytdlp(query, infoOpts);
+            info = await ytdlp(query, infoOpts, { timeout: 20000, killSignal: 'SIGKILL' });
           } else {
             throw initialErr;
           }
