@@ -360,31 +360,54 @@ async function _executeFetchYtdlpInfo(url, norm) {
 
   const cookieHeader = getYouTubeCookieHeader();
 
-  // PHƯƠNG PHÁP 1: InnerTube JSON API
-  const innerTubeClients = [
+  // PHƯƠNG PHÁP 1: Mobile InnerTube JSON API (IOS + ANDROID + ANDROID_VR — trả về timedtext URL sạch không dính exp=xpe)
+  const mobileInnerTubeClients = [
+    {
+      name: 'IOS',
+      version: '20.10.4',
+      ua: 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
+      extra: { deviceMake: 'Apple', deviceModel: 'iPhone16,2', osName: 'iPhone', osVersion: '18.3.2.22D82' },
+      skipThirdParty: true,
+      noCookie: true
+    },
+    {
+      name: 'ANDROID',
+      version: '20.10.38',
+      ua: 'com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip',
+      extra: { androidSdkVersion: 34, osName: 'Android', osVersion: '14' },
+      skipThirdParty: true,
+      noCookie: true
+    },
     {
       name: 'ANDROID_VR',
       version: '1.60.19',
       ua: 'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
       extra: { deviceMake: 'Oculus', deviceModel: 'Quest 3', androidSdkVersion: 32, osName: 'Android', osVersion: '12L' },
-      skipThirdParty: true
-    },
-    {
-      name: 'IOS',
-      version: '20.03.02',
-      ua: 'com.google.ios.youtube/20.03.02 (iPhone16,2; U; CPU iOS 18_2_1 like Mac OS X;)',
-      extra: { deviceMake: 'Apple', deviceModel: 'iPhone16,2', osName: 'iPhone', osVersion: '18.2.1.22C161' },
-      skipThirdParty: true
-    },
-    {
-      name: 'WEB_REMIX',
-      version: '1.20250115.01.00',
-      ua: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-      extra: {}
+      skipThirdParty: true,
+      noCookie: true
     }
   ];
 
+  const webRemixClient = {
+    name: 'WEB_REMIX',
+    version: '1.20250115.01.00',
+    ua: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    extra: {}
+  };
+
   let fallbackParsedInfo = null;
+
+  const hasDownloadableCaptions = (parsed) => {
+    if (!parsed || !parsed.hasCaptions) return false;
+    const allMaps = [parsed.subtitles || {}, parsed.automatic_captions || {}];
+    for (const m of allMaps) {
+      for (const list of Object.values(m)) {
+        const u = list?.[0]?.rawUrl || list?.[0]?.url || '';
+        if (u && !/[?&]exp=xpe\b/i.test(u)) return true;
+      }
+    }
+    return false;
+  };
 
   const fetchInnerTubeClient = async (clientCfg) => {
     const contextClient = {
@@ -403,13 +426,17 @@ async function _executeFetchYtdlpInfo(url, norm) {
       })
     };
 
+    const headers = {
+      'Content-Type': 'application/json',
+      'User-Agent': clientCfg.ua
+    };
+    if (!clientCfg.noCookie && cookieHeader) {
+      headers['Cookie'] = cookieHeader;
+    }
+
     const res = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'User-Agent': clientCfg.ua,
-        'Cookie': cookieHeader
-      },
+      headers,
       body: JSON.stringify({ videoId, context: contextObj }),
       signal: AbortSignal.timeout(2500)
     });
@@ -439,10 +466,27 @@ async function _executeFetchYtdlpInfo(url, norm) {
     return buildParsedPlayerInfo(playerResponse);
   };
 
-  // PHƯƠNG PHÁP 1+2 (SONG SONG): Đua ANDROID_VR InnerTube với Watch Page HTML để lấy captionTracks trong ~300-600ms
+  // PHƯƠNG PHÁP 1 (SONG SONG): Đua IOS + ANDROID + ANDROID_VR để lấy captionTracks sạch (không dính exp=xpe) trong ~300-600ms
   try {
-    const raceWinner = await Promise.any([
-      fetchInnerTubeClient(innerTubeClients[0]).then(p => {
+    const mobileWinner = await Promise.any(
+      mobileInnerTubeClients.map(cfg =>
+        fetchInnerTubeClient(cfg).then(p => {
+          if (p && !fallbackParsedInfo) fallbackParsedInfo = p;
+          if (hasDownloadableCaptions(p)) return p;
+          throw new Error('no_clean_captions');
+        })
+      )
+    );
+    if (mobileWinner && mobileWinner.hasCaptions) {
+      setCachedYtdlpInfo(url, mobileWinner);
+      return mobileWinner;
+    }
+  } catch (raceErr) {}
+
+  // PHƯƠNG PHÁP 2 (DỰ PHÒNG): Thử WEB_REMIX và Watch Page HTML nếu mobile clients không trả về caption sạch
+  try {
+    const backupWinner = await Promise.any([
+      fetchInnerTubeClient(webRemixClient).then(p => {
         if (p && !fallbackParsedInfo) fallbackParsedInfo = p;
         if (p?.hasCaptions) return p;
         throw new Error('no_captions');
@@ -453,23 +497,6 @@ async function _executeFetchYtdlpInfo(url, norm) {
         throw new Error('no_captions');
       })
     ]);
-    if (raceWinner && raceWinner.hasCaptions) {
-      setCachedYtdlpInfo(url, raceWinner);
-      return raceWinner;
-    }
-  } catch (raceErr) {}
-
-  // Dự phòng: Thử thêm IOS và WEB_REMIX song song nếu cả 2 nguồn chính chưa có captions
-  try {
-    const backupWinner = await Promise.any(
-      innerTubeClients.slice(1).map(cfg =>
-        fetchInnerTubeClient(cfg).then(p => {
-          if (p && !fallbackParsedInfo) fallbackParsedInfo = p;
-          if (p?.hasCaptions) return p;
-          throw new Error('no_captions');
-        })
-      )
-    );
     if (backupWinner && backupWinner.hasCaptions) {
       setCachedYtdlpInfo(url, backupWinner);
       return backupWinner;
