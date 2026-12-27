@@ -1044,6 +1044,13 @@ async function fetchYouTubeSubtitles(url, rawTitle = '', artist = '', trackKey =
       if (syncedLyrics.length < minLines) return null;
       const sampleText = plainLines.slice(0, 25).join(' ');
 
+      const getCjkRatio = (txt) => {
+        const letters = (txt.match(/\p{L}/gu) || []).length;
+        if (letters === 0) return 0;
+        const cjk = (txt.match(/[\u3040-\u309F\u30A0-\u30FF\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F\u4E00-\u9FFF]/g) || []).length;
+        return cjk / letters;
+      };
+
       // 1. Bảo vệ nhạc Việt (isVN): đặt trước ASR 'en' để không hủy phụ đề Tiếng Việt chính chủ khi YouTube gắn nhầm a.en
       if (isVN) {
         const hasVnAccents = VIETNAMESE_REGEX.test(sampleText);
@@ -1055,8 +1062,8 @@ async function fetchYouTubeSubtitles(url, rawTitle = '', artist = '', trackKey =
         }
       } else if (asrVocalLang === 'en') {
         if (VIETNAMESE_REGEX.test(sampleText)) return null;
-        if (/[\u3040-\u309F\u30A0-\u30FF\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F\u4E00-\u9FFF]/.test(sampleText)) {
-          return null; // Giọng hát là tiếng Anh, loại bỏ phụ đề dịch sang tiếng Hàn/Nhật/Trung
+        if (getCjkRatio(sampleText) >= 0.35) {
+          return null; // Giọng hát là tiếng Anh, loại bỏ phụ đề dịch thuần tiếng Hàn/Nhật/Trung (vẫn giữ bài song ngữ Anh-Hàn/Nhật)
         }
       } else if (asrVocalLang === 'ko') {
         if (VIETNAMESE_REGEX.test(sampleText)) return null;
@@ -1068,7 +1075,7 @@ async function fetchYouTubeSubtitles(url, rawTitle = '', artist = '', trackKey =
         if (VIETNAMESE_REGEX.test(sampleText)) return null;
 
         const prelim = determinePreliminaryVocalLanguage(rawTitle, artist, region);
-        if (prelim.vocalLang === 'en' && /[\u3040-\u309F\u30A0-\u30FF\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F\u4E00-\u9FFF]/.test(sampleText)) {
+        if (prelim.vocalLang === 'en' && getCjkRatio(sampleText) >= 0.35) {
           return null;
         }
 
