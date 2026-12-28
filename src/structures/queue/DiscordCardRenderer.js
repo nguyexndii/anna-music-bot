@@ -399,7 +399,7 @@ class DiscordCardRenderer {
       for (const line of visibleLines) {
         const text = this._sanitizeDiscordLyricLine(line?.text || '');
         if (text) {
-          lines.push(`> • *${text}*`);
+          lines.push(`> \\- *${text}*`);
         }
       }
 

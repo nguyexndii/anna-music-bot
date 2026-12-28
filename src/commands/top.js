@@ -45,7 +45,7 @@ module.exports = {
       const playCountText = isEn ? `**${count}** plays` : `**${count}** lượt`;
       const title = formatMarkdownTitle(track.title || (isEn ? 'Untitled' : 'Không tên'), 52);
       const artist = track.artist && track.artist !== 'Unknown' ? ` — *${track.artist}*` : '';
-      return `${rankBadge} **${title}**${artist} • ${playCountText} • \`${track.duration || '0:00'}\``;
+      return `${rankBadge} **${title}**${artist} - ${playCountText} - \`${track.duration || '0:00'}\``;
     });
 
     const baseUrl = (config.webUrl || 'https://anna-music-bot-ui.pages.dev').replace(/\/$/, '');

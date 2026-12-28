@@ -328,7 +328,7 @@ function createQueueAddedEmbed(song, position = 1, guildId = null) {
   return new EmbedBuilder()
     .setDescription(
       `${EMOJI_TAG.playlist} **${prefix}:** ${songLink}\n` +
-      `${EMOJI_TAG.musicNote} ${durLabel}: \`${song?.duration || '3:30'}\`  •  ${EMOJI_TAG.queue} ${posLabel}: \`#${position}\``
+      `${EMOJI_TAG.musicNote} ${durLabel}: \`${song?.duration || '3:30'}\`  -  ${EMOJI_TAG.queue} ${posLabel}: \`#${position}\``
     )
     .setColor('#2B2D31');
 }
@@ -544,8 +544,8 @@ function createNowPlayingCard(song, queue) {
       {
         type: 10,
         content: isEn
-          ? `-# [Open Web Player](${webPlayerUrl}) • ${nextSongText}`
-          : `-# [Mở Web Player](${webPlayerUrl}) • ${nextSongText}`
+          ? `-# [Open Web Player](${webPlayerUrl}) - ${nextSongText}`
+          : `-# [Mở Web Player](${webPlayerUrl}) - ${nextSongText}`
       }
     ]
   };
@@ -739,11 +739,11 @@ function createQueueEmbed(queue, page = 1) {
         const cleanReq = typeof s.requestedBy === 'object'
           ? (s.requestedBy.displayName || s.requestedBy.globalName || s.requestedBy.username || '')
           : String(s.requestedBy).replace(/<@!?\d+>/g, '').replace(/🌐/g, '').trim();
-        if (cleanReq) req = `• ${cleanReq}`;
+        if (cleanReq) req = `- ${cleanReq}`;
       } else if (s.requestedById) {
         const member = queue?.guild?.members?.cache?.get(s.requestedById);
         const name = member?.displayName || member?.user?.globalName || member?.user?.username;
-        if (name) req = `• ${name}`;
+        if (name) req = `- ${name}`;
       }
 
       const songTitle = formatMarkdownTitle(s.title || 'Unknown', 52);
@@ -834,11 +834,11 @@ function createQueueContainer(queue, page = 1) {
         const cleanReq = typeof s.requestedBy === 'object'
           ? (s.requestedBy.displayName || s.requestedBy.globalName || s.requestedBy.username || '')
           : String(s.requestedBy).replace(/<@!?\d+>/g, '').replace(/🌐/g, '').trim();
-        if (cleanReq) req = `• ${cleanReq}`;
+        if (cleanReq) req = `- ${cleanReq}`;
       } else if (s.requestedById) {
         const member = queue?.guild?.members?.cache?.get(s.requestedById);
         const name = member?.displayName || member?.user?.globalName || member?.user?.username;
-        if (name) req = `• ${name}`;
+        if (name) req = `- ${name}`;
       }
 
       const songTitle = formatMarkdownTitle(s.title || 'Unknown', 48);
@@ -862,8 +862,8 @@ function createQueueContainer(queue, page = 1) {
   }
 
   desc += isEn
-    ? `\n-# Page ${currentPage}/${totalPages} • Total ${userSongs.length} songs • Use /move to reorder`
-    : `\n-# Trang ${currentPage}/${totalPages} • Tổng cộng ${userSongs.length} bài • Dùng /move để đổi vị trí`;
+    ? `\n-# Page ${currentPage}/${totalPages} - Total ${userSongs.length} songs - Use /move to reorder`
+    : `\n-# Trang ${currentPage}/${totalPages} - Tổng cộng ${userSongs.length} bài - Dùng /move để đổi vị trí`;
 
   containerComponents.push({
     type: 10,
@@ -951,7 +951,7 @@ function createQueueDeleteSelectMenu(queue, page = 1, pageSize = 10, isEn = fals
     selectMenu.addOptions(
       new StringSelectMenuOptionBuilder()
         .setLabel(`${realIndex}. ${songTitle}`)
-        .setDescription(isEn ? `Duration: ${song.duration || '??:??'} • Click to remove` : `Thời lượng: ${song.duration || '??:??'} • Nhấn để xóa bài này`)
+        .setDescription(isEn ? `Duration: ${song.duration || '??:??'} - Click to remove` : `Thời lượng: ${song.duration || '??:??'} - Nhấn để xóa bài này`)
         .setValue(`remove_${realIndex - 1}`)
         .setEmoji(CUSTOM_EMOJIS.trash)
     );
@@ -1002,22 +1002,22 @@ function createSettingsContainer(guild, settings) {
       {
         type: 10,
         content: isEn
-          ? `**Playback & Audio**\n• Volume: ${volumeText}  •  Loop: ${loopText}  •  24/7: ${mode247Text}\n• Autoplay: ${autoplayText} (\`${autoplayLayersText}\`)\n• Lyrics: \`${lyricsLayersText}\`  •  Auto-Trim MV: ${skipOfftopicText}`
-          : `**Phát Nhạc & Âm Thanh**\n• Âm lượng: ${volumeText}  •  Lặp: ${loopText}  •  Chế độ 24/7: ${mode247Text}\n• Tự phát: ${autoplayText} (\`${autoplayLayersText}\`)\n• Tầng Lyrics: \`${lyricsLayersText}\`  •  Cắt kịch MV: ${skipOfftopicText}`
+          ? `**Playback & Audio**\n\\- Volume: ${volumeText}  -  Loop: ${loopText}  -  24/7: ${mode247Text}\n\\- Autoplay: ${autoplayText} (\`${autoplayLayersText}\`)\n\\- Lyrics: \`${lyricsLayersText}\`  -  Auto-Trim MV: ${skipOfftopicText}`
+          : `**Phát Nhạc & Âm Thanh**\n\\- Âm lượng: ${volumeText}  -  Lặp: ${loopText}  -  Chế độ 24/7: ${mode247Text}\n\\- Tự phát: ${autoplayText} (\`${autoplayLayersText}\`)\n\\- Tầng Lyrics: \`${lyricsLayersText}\`  -  Cắt kịch MV: ${skipOfftopicText}`
       },
       { type: 14, divider: true, spacing: 1 },
       {
         type: 10,
         content: isEn
-          ? `**Permissions & Channels**\n• DJ Mode: ${djText}  •  Vote Skip: ${voteSkipText}\n• Lock Voice: ${voiceLockText}  •  Lock Text: ${textLockText}  •  Log: ${logChannelText}`
-          : `**Phân Quyền & Kênh**\n• Chế độ DJ: ${djText}  •  Vote Skip: ${voteSkipText}\n• Khóa Voice: ${voiceLockText}  •  Khóa Chat: ${textLockText}  •  Log: ${logChannelText}`
+          ? `**Permissions & Channels**\n\\- DJ Mode: ${djText}  -  Vote Skip: ${voteSkipText}\n\\- Lock Voice: ${voiceLockText}  -  Lock Text: ${textLockText}  -  Log: ${logChannelText}`
+          : `**Phân Quyền & Kênh**\n\\- Chế độ DJ: ${djText}  -  Vote Skip: ${voteSkipText}\n\\- Khóa Voice: ${voiceLockText}  -  Khóa Chat: ${textLockText}  -  Log: ${logChannelText}`
       },
       { type: 14, divider: true, spacing: 1 },
       {
         type: 10,
         content: isEn
-          ? `**Utilities**\n• Language: ${languageText}  •  Empty Timeout: ${timeoutText}\n• Announcements: ${announceText}  •  Voice Status: ${voiceStatusText}`
-          : `**Tiện Ích**\n• Ngôn ngữ: ${languageText}  •  Tự rời phòng: ${timeoutText}\n• Thông báo bài: ${announceText}  •  Voice Status: ${voiceStatusText}`
+          ? `**Utilities**\n\\- Language: ${languageText}  -  Empty Timeout: ${timeoutText}\n\\- Announcements: ${announceText}  -  Voice Status: ${voiceStatusText}`
+          : `**Tiện Ích**\n\\- Ngôn ngữ: ${languageText}  -  Tự rời phòng: ${timeoutText}\n\\- Thông báo bài: ${announceText}  -  Voice Status: ${voiceStatusText}`
       },
       { type: 14, divider: true, spacing: 1 },
       selectMenuRow
@@ -1231,7 +1231,7 @@ function createAutoplayLayersContainer(guild, settings) {
   }).join('\n');
 
   const inactiveListText = inactiveKeys.length > 0
-    ? inactiveKeys.map(key => `• ~~${(AUTOPLAY_LAYER_INFO[key] || { name: key }).name}~~`).join('  ')
+    ? inactiveKeys.map(key => `- ~~${(AUTOPLAY_LAYER_INFO[key] || { name: key }).name}~~`).join('  ')
     : (isEn ? '*None*' : '*Không có*');
 
   const [rowMenu, rowButtons] = createAutoplayLayersComponents(settings);

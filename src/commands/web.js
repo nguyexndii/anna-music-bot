@@ -104,7 +104,7 @@ module.exports = {
         },
         {
           type: 10,
-          content: isEn ? '-# One-time PIN self-destructs after opening • Automatically expires in 2 minutes' : '-# Mã PIN dùng 1 lần sẽ tự hủy sau khi mở • Hết hạn tự động sau 2 phút'
+          content: isEn ? '-# One-time PIN self-destructs after opening - Automatically expires in 2 minutes' : '-# Mã PIN dùng 1 lần sẽ tự hủy sau khi mở - Hết hạn tự động sau 2 phút'
         }
       ]
     };
